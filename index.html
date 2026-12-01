@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Live Portraits — Portraits by Jun-Yi</title>
+<meta name="theme-color" content="#FAF5EC">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Live Portraits">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="net" class="netpill hidden">Offline — orders still save on this tablet</div>
+<main id="customer"></main>
+<main id="artist" class="artist hidden">
+  <div class="a-bar">
+    <span class="title">Artist mode</span>
+    <button class="btn" id="undoBtn">↶ Undo</button>
+    <button class="btn" id="pauseBtn">Pause bookings</button>
+    <button class="btn primary" id="toCustomer">Return to customer mode</button>
+  </div>
+  <div class="a-main">
+    <div id="pendingBox"></div>
+    <div id="statsBox"></div>
+    <section class="panel">
+      <div class="btn-row" style="justify-content:space-between;margin-bottom:12px">
+        <h3 style="margin:0">Queue — still to hand over</h3>
+        <div class="btn-row">
+          <span style="font-size:15px;color:var(--ink-3);font-weight:600">Running late? Shift waiting orders:</span>
+          <button class="btn small" data-shift="-5">−5 min</button>
+          <button class="btn small" data-shift="5">+5 min</button>
+          <button class="btn small" data-shift="10">+10 min</button>
+          <button class="btn small" data-shift="20">+20 min</button>
+        </div>
+      </div>
+      <div id="queueBox" class="orders"></div>
+    </section>
+    <section class="panel">
+      <h3>Collected</h3>
+      <div id="collectedBox" class="orders"></div>
+    </section>
+    <div id="settingsBox"></div>
+  </div>
+</main>
+<script src="qrcode.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -35,7 +35,7 @@
   /* ---------------- State & persistence ---------------- */
   let S = load();
   let mode = "customer";
-  let idleTimer = null, bookedTimer = null;
+  let idleTimer = null, bookedTimer = null, tapTimes = [];
 
   function load() {
     try {
@@ -151,7 +151,7 @@
     const st = S.settings, f = S.flow, el = $("#customer");
     clearTimeout(bookedTimer);
     let html = "";
-    const artistBtn = `<button class="artist-tab" id="artistEntry" aria-label="Artist mode">✎ Artist</button>`;
+    const artistBtn = `<div class="artist-zone" id="artistEntry" aria-hidden="true"></div>`;
 
     if (f.step === "welcome" || (["info", "photo"].includes(f.step) && !canBook())) {
       if (f.step !== "welcome") { S.flow.step = "welcome"; save(); }
@@ -200,7 +200,7 @@
         ${o.share == null ? `<div class="share-q"><p class="share-title">One quick question</p><p>May I share a photo of your portrait on Instagram?</p>
           <div class="btn-row" style="justify-content:center"><button class="btn primary" data-share="yes">Yes, happy to</button><button class="btn" data-share="no">No, thanks</button></div></div>`
           : `<p class="wait-note">${o.share ? "Thank you! I’ll tag @portraitsbyjunyi." : "No problem, I won’t share it."}</p>`}
-        <button class="btn big" data-go="welcome">Done</button></section>`;
+        <button class="btn big" data-go="welcome">Done</button></section>${artistBtn}`;
       bookedTimer = setTimeout(() => { if (S.flow.step === "booked" && mode === "customer") setStep("welcome"); }, 90000);
     }
     el.innerHTML = html;
@@ -257,7 +257,13 @@
       if (o) { o.share = sh.dataset.share === "yes"; save(); renderCustomer(); }
       return;
     }
-    if (e.target.closest("#artistEntry")) return enterArtist();
+    if (e.target.closest("#artistEntry")) {
+      const now = Date.now();
+      tapTimes = tapTimes.filter((t) => now - t < 1500);
+      tapTimes.push(now);
+      if (tapTimes.length >= 4) { tapTimes = []; showArtist(); }
+      return;
+    }
   });
 
   /* ---------------- PIN & mode switching ---------------- */
@@ -502,7 +508,6 @@
         <div class="field"><label>Opening time</label><input id="s_openTime" type="time" value="${esc(st.openTime)}"></div>
         <div class="field"><label>Closing time</label><input id="s_closeTime" type="time" value="${esc(st.closeTime)}"></div>
         <div class="field"><label>Collection interval (min)</label><input id="s_intervalMins" type="number" min="5" inputmode="numeric" value="${st.intervalMins}"><span class="hint">Collection time = tablet clock + this, rounded up to 5 min. Existing times are kept.</span></div>
-        <div class="field"><label>Artist PIN (digits, blank = none)</label><input id="s_pin" inputmode="numeric" pattern="[0-9]*" maxlength="6" value="${esc(st.pin)}"><span class="hint">4 digits recommended.</span></div>
         <div class="field"><label>Auto-return to customer mode after (min idle, 0 = off)</label><input id="s_idleMins" type="number" min="0" inputmode="numeric" value="${st.idleMins}"></div>
       </div>
       <div class="btn-row" style="margin-top:16px"><button class="btn primary" id="saveSettings">Save settings</button></div>
@@ -535,8 +540,6 @@
       const cap = Math.round(n("#s_capacity"));
       if (!(cap >= 1)) return toast("Capacity must be at least 1.");
       if (cap < orders().length) return toast(`Capacity can’t be below the ${orders().length} orders already booked.`, 3500);
-      const pin = $("#s_pin").value.trim();
-      if (pin && !/^\d{3,6}$/.test(pin)) return toast("PIN must be 3–6 digits.");
       if (!(n("#s_intervalMins") >= 5)) return toast("Interval must be at least 5 minutes.");
       if (!$("#s_openTime").value || !$("#s_closeTime").value) return toast("Set opening and closing times.");
       Object.assign(st, {
@@ -546,7 +549,6 @@
         openTime: $("#s_openTime").value,
         closeTime: $("#s_closeTime").value,
         intervalMins: Math.round(n("#s_intervalMins")),
-        pin,
         idleMins: Math.max(0, n("#s_idleMins")),
       });
       if (save()) { toast("Settings saved."); renderArtist(); renderCustomer(); bumpIdle(); }

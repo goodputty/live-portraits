@@ -1,4 +1,4 @@
-const CACHE = "pbj-live-v14";
+const CACHE = "pbj-live-v15";
 const ASSETS = ["./", "index.html", "styles.css", "app.js", "qrcode.js", "manifest.webmanifest", "icon.svg", "logo.png", "qr.jpg", "icon-180.png", "icon-192.png", "icon-512.png",
   "fonts/Mulish.ttf", "fonts/Schibsted.ttf", "fonts/Newsreader-Italic.ttf"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting())); });

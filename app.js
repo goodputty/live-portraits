@@ -170,7 +170,7 @@
         ${cta}${nextLine}</div></section>${artistBtn}`;
     } else if (f.step === "info") {
       html = `<section class="screen"><h2>How it works</h2>
-        <p class="lead what">I paint a little portrait of you,<br>and you take it home today.</p>
+        <p class="lead what"><span class="line">I paint a little portrait of you,</span> <span class="line">and you take it home today.</span></p>
         <ol class="info-list">
           <li>I take a quick photo of you</li>
           <li>Pay ${euro(st.price)}, by cash or QR code</li>
@@ -181,7 +181,7 @@
         <div class="back-row"><button class="btn ghost" data-go="welcome">← Back</button></div></section>${artistBtn}`;
     } else if (f.step === "photo") {
       html = `<section class="screen photo-screen"><svg class="cam" viewBox="0 0 64 52" aria-hidden="true"><path d="M6 14h12l5-8h18l5 8h12v32H6z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><circle cx="32" cy="29" r="10" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="51" cy="21" r="2" fill="#C97A6A"/></svg><h2>Photo time!</h2>
-        <p class="lead">I’ll take a <strong>head-to-toe photo</strong> of you.<br>Step back a little and smile!</p>
+        <p class="lead"><span class="line">I’ll take a <strong>head-to-toe photo</strong> of you.</span> <span class="line">Step back a little and smile!</span></p>
         <button class="btn primary big" data-go="pay">Photo taken, next</button>
         <div class="back-row"><button class="btn ghost" data-go="info">← Back</button></div></section>${artistBtn}`;
     } else if (f.step === "pay") {

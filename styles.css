@@ -204,3 +204,5 @@ details.panel summary { font-family: var(--f-display); font-size: 24px; cursor: 
   .welcome .wordmark { display: none; }
 }
 @media (orientation: portrait) { .welcome .logo { display: none; } }
+.lead .line { display: block; white-space: nowrap; }
+.lead.what, .photo-screen .lead { max-width: none; }

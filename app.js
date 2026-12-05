@@ -159,7 +159,7 @@
         ? `<button class="btn primary big" id="startBtn">I’d like a portrait</button>`
         : `<div class="closed-msg"><strong>${S.event.paused ? "Back in a moment" : "Fully booked today"}</strong>${S.event.paused ? "Please check back soon." : "Thank you for stopping by!"}</div>`;
       const readyNos = orders().filter((o) => o.status === "ready").sort((a, b) => a.no - b.no).map((o) => o.no);
-      const nextLine = canBook() ? `<p class="next-time">Next portrait ready around <strong>${fmtTime(nextSlot())}</strong></p>` : "";
+      const nextLine = canBook() ? `<p class="next-time">Ordering now? Your portrait will be ready at <strong>${fmtTime(nextSlot())}</strong></p>` : "";
       const readyLine = readyNos.length ? `<div class="ready-bar">Ready to collect: <strong>${readyNos.join(" · ")}</strong></div>` : "";
       html = `<section class="screen welcome">${readyLine}<img class="sample" src="portrait.png" alt="A little painted portrait by Jun-Yi"><div class="welcome-col">${wordmark}
         <h1 class="hero-title">Live Portraits</h1>
@@ -170,7 +170,7 @@
         ${cta}${nextLine}</div></section>${artistBtn}`;
     } else if (f.step === "info") {
       html = `<section class="screen"><h2>How it works</h2>
-        <p class="lead what">I paint a little portrait of you,<br>head to toe, right here at my table.</p>
+        <p class="lead what">I paint a little portrait of you,<br>and you take it home today.</p>
         <ol class="info-list">
           <li>I take a quick photo of you</li>
           <li>Pay ${euro(st.price)}, by cash or QR code</li>
@@ -181,7 +181,7 @@
         <div class="back-row"><button class="btn ghost" data-go="welcome">← Back</button></div></section>${artistBtn}`;
     } else if (f.step === "photo") {
       html = `<section class="screen photo-screen"><svg class="cam" viewBox="0 0 64 52" aria-hidden="true"><path d="M6 14h12l5-8h18l5 8h12v32H6z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><circle cx="32" cy="29" r="10" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="51" cy="21" r="2" fill="#C97A6A"/></svg><h2>Photo time!</h2>
-        <p class="lead">I need a <strong>full-length photo, head to toe</strong>.<br>Step back a little and smile!</p>
+        <p class="lead">I’ll take a <strong>head-to-toe photo</strong> of you.<br>Step back a little and smile!</p>
         <button class="btn primary big" data-go="pay">Photo taken, next</button>
         <div class="back-row"><button class="btn ghost" data-go="info">← Back</button></div></section>${artistBtn}`;
     } else if (f.step === "pay") {

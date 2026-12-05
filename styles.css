@@ -192,3 +192,15 @@ details.panel summary { font-family: var(--f-display); font-size: 24px; cursor: 
 .share-q .btn { min-height: 72px; font-size: 22px; min-width: 210px; }
 .artist-zone { position: fixed; right: 0; bottom: 0; width: 110px; height: 110px; z-index: 40; }
 .artist-zone::after { content: ""; position: absolute; right: 14px; bottom: 14px; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-5); }
+.welcome-col { display: flex; flex-direction: column; align-items: center; gap: 24px; }
+.sample { display: block; height: auto; }
+@media (orientation: landscape) {
+  .screen.welcome { flex-direction: row; gap: 64px; }
+  .welcome .sample { height: min(66vh, 520px); width: auto; }
+  .welcome .steps { gap: 32px; }
+}
+@media (orientation: portrait) {
+  .welcome .sample { height: 300px; width: auto; }
+  .welcome .wordmark { display: none; }
+}
+@media (orientation: portrait) { .welcome .logo { display: none; } }

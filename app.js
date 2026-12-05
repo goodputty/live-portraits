@@ -161,13 +161,13 @@
       const readyNos = orders().filter((o) => o.status === "ready").sort((a, b) => a.no - b.no).map((o) => o.no);
       const nextLine = canBook() ? `<p class="next-time">Next portrait ready around <strong>${fmtTime(nextSlot())}</strong></p>` : "";
       const readyLine = readyNos.length ? `<div class="ready-bar">Ready to collect: <strong>${readyNos.join(" · ")}</strong></div>` : "";
-      html = `<section class="screen">${readyLine}${wordmark}
+      html = `<section class="screen welcome">${readyLine}<img class="sample" src="portrait.png" alt="A little painted portrait by Jun-Yi"><div class="welcome-col">${wordmark}
         <h1 class="hero-title">Live Portraits</h1>
         <p class="hero-sub">Painted just for you.</p>
         <div class="facts"><div class="fact"><div class="num">${euro(st.price)}</div><div class="lbl">PER PORTRAIT</div></div>
           <div class="fact"><div class="num">${remaining()}</div><div class="lbl">PLACES LEFT</div></div></div>
         <ol class="steps"><li>Quick photo</li><li>I paint your portrait</li><li>Come back to collect</li></ol>
-        ${cta}${nextLine}</section>${artistBtn}`;
+        ${cta}${nextLine}</div></section>${artistBtn}`;
     } else if (f.step === "info") {
       html = `<section class="screen"><h2>How it works</h2>
         <p class="lead what">I paint a little portrait of you,<br>head to toe, right here at my table.</p>
@@ -261,7 +261,7 @@
       const now = Date.now();
       tapTimes = tapTimes.filter((t) => now - t < 1500);
       tapTimes.push(now);
-      if (tapTimes.length >= 4) { tapTimes = []; showArtist(); }
+      if (tapTimes.length >= 3) { tapTimes = []; showArtist(); }
       return;
     }
   });

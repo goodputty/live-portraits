@@ -1,38 +1,48 @@
 /* Live Portrait Order Manager — Portraits by Jun-Yi
-   All data lives in localStorage on this device. No customer data is collected. */
+   Artist-led: the tablet is a sign for customers; Jun-Yi starts each order.
+   All data lives in localStorage on this device. */
 (function () {
   "use strict";
 
   const KEY = "pbj-live-portraits-v1";
-  const STATUSES = [
-    ["paid", "Paid"],
-    ["progress", "In progress"],
-    ["ready", "Ready"],
-    ["collected", "Collected"],
-  ];
-  const STATUS_LABEL = Object.fromEntries(STATUSES);
   const MIN = 60000;
 
+  const TYPES = {
+    single: { label: "Single", extra: 0 },
+    couple: { label: "Couple", extra: 1 },
+    coupledog: { label: "Couple + dog", extra: 1, dog: true },
+  };
+  const SPOT_STATUSES = [["paid", "Paid"], ["progress", "In progress"], ["ready", "Ready"], ["collected", "Collected"]];
+  const POST_STATUSES = [["paid", "Paid"], ["painted", "Painted"], ["posted", "Posted"]];
+  const STATUS_LABEL = { paid: "Paid", progress: "In progress", ready: "Ready", collected: "Collected", painted: "Painted", posted: "Posted" };
+
+  const RABO_OLD = "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=_jren15jTpiRNxU-HCm5lQ";
+  const RABO = "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=ErH1SIyiRgW7BtkeKc2E-A";
+  const RABO_COUPLE = "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=0pPE5dHJSQ-2raL2wBqs3g";
+  const RABO_DOG = "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=-MiXep0dRvuWmziIYJQO8Q";
   const DEFAULTS = {
     settings: {
       eventName: "Portraits by Jun-Yi — Live Watercolour Portraits",
-      price: 20,
+      prices: { single: 20, couple: 40, coupledog: 50 },
+      postExtra: 4.95,
+      postDays: 7,
       capacity: 16,
-      paintMins: 15,
       intervalMins: 20,
       openTime: "10:00",
       closeTime: "17:00",
-      pin: "",
+      limitByClosing: true,
       idleMins: 3,
-      qrUrl: "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=_jren15jTpiRNxU-HCm5lQ",
+      payLinks: { "20": RABO, "40": RABO_COUPLE, "50": RABO_DOG },
+      extraMins: 5,
+      dogMins: 5,
       qrImage: "",
       payNote: "…then show me the confirmation.",
     },
     event: { paused: false, nextNumber: 1, orders: [], undo: [], startedAt: Date.now() },
-    flow: { step: "welcome", token: null, bookedId: null },
+    flow: { step: "sign", draft: null, token: null, bookedId: null },
   };
 
-  /* ---------------- State & persistence ---------------- */
+  /* ---------------- State ---------------- */
   let S = load();
   let mode = "customer";
   let idleTimer = null, bookedTimer = null, tapTimes = [];
@@ -42,42 +52,43 @@
       const raw = localStorage.getItem(KEY);
       if (!raw) return structuredClone(DEFAULTS);
       const d = JSON.parse(raw);
-      return {
-        settings: Object.assign({}, DEFAULTS.settings, d.settings),
-        event: Object.assign({}, DEFAULTS.event, d.event),
-        flow: Object.assign({}, DEFAULTS.flow, d.flow),
-      };
+      const st = Object.assign({}, DEFAULTS.settings, d.settings);
+      // migrate from the first version
+      if (!d.settings || !d.settings.prices) st.prices = Object.assign({}, DEFAULTS.settings.prices, { single: Number(d.settings?.price) || 20 });
+      if (!d.settings || !d.settings.payLinks) st.payLinks = Object.assign({}, DEFAULTS.settings.payLinks, d.settings?.qrUrl ? { [String(st.prices.single)]: d.settings.qrUrl } : {});
+      st.payLinks = Object.assign({}, st.payLinks);
+      if (!st.payLinks["20"] || st.payLinks["20"] === RABO_OLD) st.payLinks["20"] = RABO;
+      if (!st.payLinks["40"]) st.payLinks["40"] = RABO_COUPLE;
+      if (!st.payLinks["50"]) st.payLinks["50"] = RABO_DOG;
+      if (Number(st.postExtra) === 5) st.postExtra = 4.95;
+      if (st.prices.couple === 35 && st.prices.coupledog === 45) st.prices = Object.assign({}, st.prices, { couple: 40, coupledog: 50 });
+      if (!st.payNote || /^Show me when|^Scan the code/.test(st.payNote)) st.payNote = DEFAULTS.settings.payNote;
+      const ev = Object.assign({}, DEFAULTS.event, d.event);
+      ev.orders = (ev.orders || []).map((o) => Object.assign({ type: "single", kind: "spot" }, o));
+      const fl = Object.assign({}, DEFAULTS.flow, d.flow);
+      if (!["sign", "pick", "pay", "details", "booked"].includes(fl.step)) fl.step = "sign";
+      return { settings: st, event: ev, flow: fl };
     } catch (e) {
-      console.error("Could not read saved data", e);
-      alert("Saved data could not be read. Starting fresh — if this keeps happening, restore a backup in Artist mode.");
+      console.error(e);
+      alert("Saved data could not be read. Starting fresh — restore a backup in Artist mode if needed.");
       return structuredClone(DEFAULTS);
     }
   }
   function save() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(S));
-      return true;
-    } catch (e) {
-      console.error(e);
-      toast("⚠ Could not save! Storage may be full — remove the QR image or export a backup.", 6000);
-      return false;
-    }
+    try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
+    catch (e) { console.error(e); toast("⚠ Could not save! Export a backup.", 6000); return false; }
   }
-  // Ask the browser to keep our storage (helps on iPad).
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-
-  if (S.settings.payNote === "Show me when it’s paid." || /^Scan the code with your phone/.test(S.settings.payNote)) S.settings.payNote = DEFAULTS.settings.payNote;
-
-  if (!S.settings.qrUrl && !S.settings.qrImage) { S.settings.qrUrl = DEFAULTS.settings.qrUrl; }
 
   /* ---------------- Helpers ---------------- */
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const euro = (n) => "€" + (Number(n) % 1 === 0 ? Number(n).toFixed(0) : Number(n).toFixed(2).replace(".", ","));
   const fmtTime = (ms) => new Date(ms).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+  const fmtDate = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
   const orders = () => S.event.orders;
-  const remaining = () => Math.max(0, S.settings.capacity - orders().length);
-  const canBook = () => !S.event.paused && remaining() > 0;
+  const spotOrders = () => orders().filter((o) => o.kind === "spot");
+  const intervalMs = () => Math.max(5, Number(S.settings.intervalMins) || 20) * MIN;
 
   function todayAt(hhmm, ref = Date.now()) {
     const [h, m] = String(hhmm || "10:00").split(":").map(Number);
@@ -85,26 +96,50 @@
     d.setHours(h || 0, m || 0, 0, 0);
     return d.getTime();
   }
-
-  /* Collection time: aligned to the interval grid starting at opening time,
-     no earlier than now + painting time, and always after the last assigned slot. */
-  function nextSlot(now = Date.now()) {
-    const st = S.settings;
-    const I = Math.max(5, Number(st.intervalMins) || 20) * MIN;
-    const start = now;
-    const R5 = 5 * MIN;
-    let t = Math.ceil((start + I) / R5) * R5;          // tablet clock + 20 min, rounded up to 5 min
-    // Only portraits not yet painted hold up the queue; Ready/Collected ones free their slot.
-    const last = orders().filter((o) => o.status === "paid" || o.status === "progress").reduce((m, o) => Math.max(m, o.time), 0);
-    if (last && t < last + I) t = last + I;
-    const taken = new Set(orders().map((o) => o.time));
-    while (taken.has(t)) t += R5;                       // never two orders at the same time
-    return t;
+  function priceOf(type, kind) {
+    const p = Number(S.settings.prices[type]) || 0;
+    return kind === "post" ? p + (Number(S.settings.postExtra) || 0) : p;
   }
 
+  /* Collection time for an on-the-spot order: tablet clock + interval (+ extra minutes
+     for couples), rounded up to 5 min, and never before the unpainted orders ahead of it
+     are done. Ready/collected orders free their slot. */
+  const durOf = (type) => {
+    const T = TYPES[type] || {};
+    return intervalMs() + (T.extra ? (Number(S.settings.extraMins) || 0) * MIN : 0) + (T.dog ? (Number(S.settings.dogMins) || 0) * MIN : 0);
+  };
+  function nextSlot(type = "single", now = Date.now()) {
+    const D = durOf(type), R5 = 5 * MIN;
+    let t = Math.ceil((now + D) / R5) * R5;
+    const last = spotOrders().filter((o) => o.status === "paid" || o.status === "progress").reduce((m, o) => Math.max(m, o.time || 0), 0);
+    if (last && t < last + D) t = Math.ceil((last + D) / R5) * R5;
+    const taken = new Set(spotOrders().map((o) => o.time));
+    while (taken.has(t)) t += R5;
+    return t;
+  }
+  const usedSlots = () => spotOrders().length;
+  /* Places left = single portraits still possible today: limited by capacity and,
+     if switched on, by how many collection slots still fit before closing. */
+  function placesLeft(now = Date.now()) {
+    let left = Math.max(0, Number(S.settings.capacity) - usedSlots());
+    if (S.settings.limitByClosing) {
+      const close = todayAt(S.settings.closeTime, now);
+      const first = nextSlot("single", now);
+      const byTime = first > close ? 0 : Math.floor((close - first) / intervalMs()) + 1;
+      left = Math.min(left, byTime);
+    }
+    return left;
+  }
+  function spotFits(type) {
+    if (S.event.paused) return false;
+    if (Number(S.settings.capacity) - usedSlots() < 1) return false;
+    if (S.settings.limitByClosing && nextSlot(type) > todayAt(S.settings.closeTime)) return false;
+    return true;
+  }
+  const canPost = () => !S.event.paused;
+
   function pushUndo(label) {
-    const snap = JSON.stringify({ paused: S.event.paused, nextNumber: S.event.nextNumber, orders: S.event.orders, flow: S.flow });
-    S.event.undo.push({ label, snap });
+    S.event.undo.push({ label, snap: JSON.stringify({ paused: S.event.paused, nextNumber: S.event.nextNumber, orders: S.event.orders, flow: S.flow }) });
     if (S.event.undo.length > 30) S.event.undo.shift();
   }
 
@@ -123,7 +158,7 @@
       bg.innerHTML = `<div class="modal" role="dialog"><h3>${esc(title)}</h3>${body ? `<p>${body}</p>` : ""}
         ${input ? `<input id="mInput" type="${input.type || "text"}" value="${esc(input.value || "")}">` : ""}
         <div class="btn-row">${cancel ? `<button class="btn" data-a="0">${esc(cancel)}</button>` : ""}
-        <button class="btn primary ${danger ? "danger" : ""}" data-a="1" style="${danger ? "background:#B3260A;border-color:#B3260A;color:#fff" : ""}">${esc(ok)}</button></div></div>`;
+        <button class="btn primary" data-a="1" style="${danger ? "background:#B3260A;border-color:#B3260A;color:#fff" : ""}">${esc(ok)}</button></div></div>`;
       document.body.appendChild(bg);
       bg.addEventListener("click", (e) => {
         const a = e.target.closest("[data-a]");
@@ -135,14 +170,13 @@
     });
   }
 
-  /* ---------------- Customer mode ---------------- */
+  /* ---------------- Customer-facing screens ---------------- */
   const wordmark = `<img class="logo" src="logo.png" alt="Jun-Yi">`;
+  const artistZone = `<div class="artist-zone" id="artistEntry" aria-hidden="true"></div>`;
 
-  function setStep(step) {
-    if (step === "info" && !canBook()) step = "welcome";
-    S.flow.step = step;
-    if (step === "info") S.flow.token = String(Date.now()) + Math.random().toString(36).slice(2);
-    if (step === "welcome") { S.flow.token = null; S.flow.bookedId = null; }
+  function setStep(step, extra = {}) {
+    Object.assign(S.flow, { step }, extra);
+    if (step === "sign") Object.assign(S.flow, { draft: null, token: null, bookedId: null });
     save();
     renderCustomer();
   }
@@ -151,106 +185,147 @@
     const st = S.settings, f = S.flow, el = $("#customer");
     clearTimeout(bookedTimer);
     let html = "";
-    const artistBtn = `<div class="artist-zone" id="artistEntry" aria-hidden="true"></div>`;
 
-    if (f.step === "welcome" || (["info", "photo"].includes(f.step) && !canBook())) {
-      if (f.step !== "welcome") { S.flow.step = "welcome"; save(); }
-      const cta = canBook()
-        ? `<button class="btn primary big" id="startBtn">I’d like a portrait</button>`
-        : `<div class="closed-msg"><strong>${S.event.paused ? "Back in a moment" : "Fully booked today"}</strong>${S.event.paused ? "Please check back soon." : "Thank you for stopping by!"}</div>`;
-      const readyNos = orders().filter((o) => o.status === "ready").sort((a, b) => a.no - b.no).map((o) => o.no);
-      const nextLine = canBook() ? `<p class="next-time">Ordering now? Your portrait will be ready at <strong>${fmtTime(nextSlot())}</strong></p>` : "";
+    if (f.step === "sign") {
+      const left = placesLeft();
+      const readyNos = spotOrders().filter((o) => o.status === "ready").sort((a, b) => a.no - b.no).map((o) => o.no);
       const readyLine = readyNos.length ? `<div class="ready-bar">Ready to collect: <strong>${readyNos.join(" · ")}</strong></div>` : "";
+      const status = S.event.paused
+        ? `<p class="next-time"><strong>Back in a moment</strong></p>`
+        : left > 0
+          ? `<p class="next-time">Ordering now? Your portrait will be ready at <strong>${fmtTime(nextSlot("single"))}</strong></p>`
+          : `<p class="next-time"><strong>Fully booked for today.</strong></p>`;
       html = `<section class="screen welcome">${readyLine}<img class="sample" src="portrait.png" alt="A little painted portrait by Jun-Yi"><div class="welcome-col">${wordmark}
         <h1 class="hero-title">Live Portraits</h1>
-        <p class="hero-sub">Painted just for you.</p>
-        <div class="facts"><div class="fact"><div class="num">${euro(st.price)}</div><div class="lbl">PER PORTRAIT</div></div>
-          <div class="fact"><div class="num">${remaining()}</div><div class="lbl">PLACES LEFT</div></div></div>
-        <ol class="steps"><li>Quick photo</li><li>I paint your portrait</li><li>Come back to collect</li></ol>
-        ${cta}${nextLine}</div></section>${artistBtn}`;
-    } else if (f.step === "info") {
-      html = `<section class="screen"><h2>How it works</h2>
-        <p class="lead what"><span class="line">I paint a little portrait of you,</span> <span class="line">and you take it home today.</span></p>
-        <ol class="info-list">
-          <li>I take a quick photo of you</li>
-          <li>Pay ${euro(st.price)}, by cash or QR code</li>
-          <li>You get a numbered card</li>
-          <li>Come back at the time on your card</li>
-        </ol>
-        <button class="btn primary big" data-go="photo">Continue</button>
-        <div class="back-row"><button class="btn ghost" data-go="welcome">← Back</button></div></section>${artistBtn}`;
-    } else if (f.step === "photo") {
-      html = `<section class="screen photo-screen"><svg class="cam" viewBox="0 0 64 52" aria-hidden="true"><path d="M6 14h12l5-8h18l5 8h12v32H6z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><circle cx="32" cy="29" r="10" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="51" cy="21" r="2" fill="#C97A6A"/></svg><h2>Photo time!</h2>
-        <p class="lead"><span class="line">I’ll take a <strong>head-to-toe photo</strong> of you.</span> <span class="line">Step back a little and smile!</span></p>
-        <button class="btn primary big" data-go="pay">Photo taken, next</button>
-        <div class="back-row"><button class="btn ghost" data-go="info">← Back</button></div></section>${artistBtn}`;
+        <p class="hero-sub">For yourself or as a gift, painted from a photo.</p>
+        <div class="facts"><div class="fact"><div class="num">${euro(st.prices.single)}</div><div class="lbl">PER PERSON</div></div>
+          <div class="fact"><div class="num">${left}</div><div class="lbl">PLACES LEFT</div></div></div>
+        ${status}</div>
+        <button class="new-order" id="newOrder">New order</button></section>${artistZone}`;
+    } else if (f.step === "pick") {
+      html = renderPick();
+    } else if (f.step === "pay" && f.draft && f.draft.kind === "post") {
+      const d = f.draft;
+      html = `<section class="screen"><p class="eyebrow">Posted order</p><h2>${TYPES[d.type].label} · ${euro(d.price)}</h2>
+        <p class="lead">Take the payment on your phone or in cash,<br>then tap Payment received.</p>
+        <div class="pay-foot"><button class="btn ghost" data-go="pick">← Back</button>
+          <button class="paid-btn strong" id="paidBtn">Payment received</button><span></span></div></section>${artistZone}`;
     } else if (f.step === "pay") {
-      html = `<section class="screen"><h2>Scan the code</h2>
+      const d = f.draft;
+      html = `<section class="screen"><h2>Scan to pay ${euro(d.price)}</h2>
+        <p class="pay-what">${TYPES[d.type].label} portrait · ${d.kind === "post" ? "posted to you" : "collect today"}</p>
         <div id="qrSlot"></div>
         <p class="lead">${esc(st.payNote)}</p>
         <p class="wait-note">Paying cash? Just hand it to me.</p>
-        <div class="back-row"><button class="btn ghost" data-go="photo">← Back</button></div></section>${artistBtn}`;
+        <div class="pay-foot"><button class="btn ghost" data-go="pick">← Back</button>
+          <button class="paid-btn" id="paidBtn">Payment received</button><span></span></div></section>${artistZone}`;
+    } else if (f.step === "details") {
+      const o = orders().find((x) => x.id === f.bookedId);
+      if (!o) return setStep("sign");
+      html = `<section class="screen details"><h2>Where shall I post it?</h2>
+        <form id="addrForm" class="addr" autocomplete="on">
+          <label>Name<input name="name" autocomplete="name" required></label>
+          <label>Email<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
+          <label>Street and number<input name="street" autocomplete="address-line1" required></label>
+          <div class="two"><label>Postcode<input name="postcode" autocomplete="postal-code" required></label>
+          <label>Town<input name="town" autocomplete="address-level2" required></label></div>
+          <label>Country<input name="country" autocomplete="country-name" value="Netherlands" required></label>
+          <button class="btn primary big" type="submit">Done</button>
+        </form>
+        <p class="wait-note">Only used to post your portrait.</p></section>${artistZone}`;
     } else if (f.step === "booked") {
       const o = orders().find((x) => x.id === f.bookedId);
-      if (!o) { setStep("welcome"); return; }
-      html = `<section class="screen booked"><h2>You’re booked!</h2>
-        <div class="pair"><div><p class="eyebrow">Order number</p><div class="big-num">${o.no}</div></div>
-          <div><p class="eyebrow">Collection time</p><div class="big-time">${fmtTime(o.time)}</div></div></div>
-        <p class="lead">Keep your card. See you at ${fmtTime(o.time)}!</p>
-        ${o.share == null ? `<div class="share-q"><p class="share-title">One quick question</p><p>May I share a photo of your portrait on Instagram?</p>
-          <div class="btn-row" style="justify-content:center"><button class="btn primary" data-share="yes">Yes, happy to</button><button class="btn" data-share="no">No, thanks</button></div></div>`
-          : `<p class="wait-note">${o.share ? "Thank you! I’ll tag @portraitsbyjunyi." : "No problem, I won’t share it."}</p>`}
-        <button class="btn big" data-go="welcome">Done</button></section>${artistBtn}`;
-      bookedTimer = setTimeout(() => { if (S.flow.step === "booked" && mode === "customer") setStep("welcome"); }, 90000);
+      if (!o) return setStep("sign");
+      const share = o.share == null
+        ? `<div class="share-q"><p class="share-title">One quick question</p><p>May I share a photo of your portrait on Instagram?</p>
+            <div class="btn-row" style="justify-content:center"><button class="btn primary" data-share="yes">Yes, happy to</button><button class="btn" data-share="no">No, thanks</button></div></div>`
+        : `<p class="wait-note">${o.share ? "Thank you! I’ll tag @portraitsbyjunyi." : "No problem, I won’t share it."}</p>`;
+      const main = o.kind === "spot"
+        ? `<div class="pair"><div><p class="eyebrow">Order number</p><div class="big-num">${o.no}</div></div>
+            <div><p class="eyebrow">Collection time</p><div class="big-time">${fmtTime(o.time)}</div></div></div>`
+        : `<div class="pair"><div><p class="eyebrow">Order number</p><div class="big-num">${o.no}</div></div></div>
+            <p class="lead">I’ll post it to you by ${fmtDate(o.postBy)}.</p>`;
+      html = `<section class="screen booked"><h2>You’re booked!</h2>${main}${share}
+        <button class="btn big" data-go="sign">Done</button></section>${artistZone}`;
+      bookedTimer = setTimeout(() => { if (S.flow.step === "booked" && mode === "customer") setStep("sign"); }, 90000);
     }
     el.innerHTML = html;
-    if (f.step === "pay") renderQR($("#qrSlot"));
+    if (f.step === "pay") { if (f.draft.kind !== "post") renderQR($("#qrSlot"), f.draft.price); wireHold(); }
+    if (f.step === "details") wireAddress();
   }
 
-  function renderQR(slot) {
+  /* Artist picks what is being ordered (tablet facing the artist). */
+  function renderPick() {
+    const kind = (S.flow.draft && S.flow.draft.kind) || "spot";
+    const opts = Object.keys(TYPES).map((t) => {
+      const ok = kind === "spot" ? spotFits(t) : canPost();
+      const sub = kind === "spot" ? (ok ? `Ready ${fmtTime(nextSlot(t))}` : "Doesn’t fit today") : `Posted by ${fmtDate(Date.now() + S.settings.postDays * 86400000)}`;
+      return `<button class="pick" data-type="${t}" ${ok ? "" : "disabled"}><span class="p-name">${TYPES[t].label}</span><span class="p-price">${euro(priceOf(t, kind))}</span><span class="p-sub">${sub}</span></button>`;
+    }).join("");
+    return `<section class="screen pick-screen"><p class="eyebrow">New order</p>
+      <div class="seg-toggle"><button data-kind="spot" class="${kind === "spot" ? "on" : ""}">On the spot</button><button data-kind="post" class="${kind === "post" ? "on" : ""}">Post it</button></div>
+      <div class="picks">${opts}</div>
+      <div class="back-row"><button class="btn ghost" data-go="sign">Cancel</button></div></section>${artistZone}`;
+  }
+
+  function renderQR(slot, amount) {
     const st = S.settings;
-    if (st.qrImage) {
-      const img = new Image();
-      img.alt = "Payment QR code";
-      img.onerror = () => { slot.innerHTML = qrMissing(); };
-      img.src = st.qrImage;
-      const box = document.createElement("div");
-      box.className = "qr-box";
-      box.appendChild(img);
-      slot.replaceChildren(box);
+    const link = (st.payLinks || {})[String(amount)];
+    const svg = qrFromUrl(link);
+    if (svg) { slot.innerHTML = `<div class="qr-box">${svg}</div>`; return; }
+    if (st.qrImage && Number(amount) === Number(st.prices.single)) {
+      slot.innerHTML = `<div class="qr-box"><img src="${st.qrImage}" alt="Payment QR code"></div>`;
       return;
     }
-    const svg = qrFromUrl(st.qrUrl);
-    if (svg) { slot.innerHTML = `<div class="qr-box">${svg}</div>`; return; }
-    const img = new Image();
-    img.alt = "Payment QR code";
-    img.onerror = () => { slot.innerHTML = qrMissing(); };
-    img.src = "qr.jpg";
-    const box = document.createElement("div");
-    box.className = "qr-box";
-    box.appendChild(img);
-    slot.replaceChildren(box);
-  }
-  function qrMissing() {
-    return `<div class="qr-missing">The payment code isn’t showing right now.<br><strong>Please ask me</strong> and I’ll help you pay.</div>`;
+    slot.innerHTML = `<div class="qr-missing">Please ask me<br>and I’ll help you pay ${euro(amount)}.</div>`;
   }
   function validPayUrl(u) {
     try { const x = new URL(String(u).trim()); return x.protocol === "https:" || x.protocol === "http:"; } catch { return false; }
   }
   function qrFromUrl(u) {
-    if (!validPayUrl(u) || typeof qrcode !== "function") return "";
+    if (!u || !validPayUrl(u) || typeof qrcode !== "function") return "";
     try {
       const q = qrcode(0, "M");
       q.addData(String(u).trim());
       q.make();
-      return q.createSvgTag({ cellSize: 8, margin: 2, scalable: true }).replace("<svg ", '<svg style="width:min(46vh,340px);height:min(46vh,340px);display:block" ');
+      return q.createSvgTag({ cellSize: 8, margin: 2, scalable: true }).replace("<svg ", '<svg style="width:min(42vh,320px);height:min(42vh,320px);display:block" ');
     } catch (e) { console.error(e); return ""; }
+  }
+
+  function wireHold() {
+    const b = $("#paidBtn");
+    if (!b) return;
+    b.addEventListener("click", () => { b.disabled = true; confirmOrder(); });
+  }
+
+  function wireAddress() {
+    $("#addrForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target).entries());
+      const o = orders().find((x) => x.id === S.flow.bookedId);
+      if (!o) return setStep("sign");
+      o.name = fd.name.trim();
+      o.email = fd.email.trim();
+      o.address = [fd.street, `${fd.postcode} ${fd.town}`, fd.country].map((s) => String(s).trim()).filter(Boolean).join("\n");
+      save();
+      setStep("booked");
+    });
   }
 
   $("#customer").addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]");
-    if (go) return setStep(go.dataset.go);
-    if (e.target.closest("#startBtn")) return setStep("info");
+    if (go) {
+      if (go.dataset.go === "pick") return setStep("pick");
+      return setStep(go.dataset.go);
+    }
+    if (e.target.closest("#newOrder")) return setStep("pick", { draft: { kind: "spot" } });
+    const k = e.target.closest("[data-kind]");
+    if (k) { S.flow.draft = { kind: k.dataset.kind }; save(); return renderCustomer(); }
+    const p = e.target.closest("[data-type]");
+    if (p && !p.disabled) {
+      const kind = S.flow.draft?.kind || "spot", type = p.dataset.type;
+      return setStep("pay", { draft: { kind, type, price: priceOf(type, kind) }, token: String(Date.now()) + Math.random().toString(36).slice(2) });
+    }
     const sh = e.target.closest("[data-share]");
     if (sh) {
       const o = orders().find((x) => x.id === S.flow.bookedId);
@@ -262,43 +337,29 @@
       tapTimes = tapTimes.filter((t) => now - t < 1500);
       tapTimes.push(now);
       if (tapTimes.length >= 3) { tapTimes = []; showArtist(); }
-      return;
     }
   });
 
-  /* ---------------- PIN & mode switching ---------------- */
-  function enterArtist() {
-    if (!S.settings.pin) return showArtist();
-    let entered = "";
-    const w = document.createElement("div");
-    w.className = "pin-wrap";
-    const draw = () => {
-      w.innerHTML = `<p class="eyebrow">Artist mode</p><h2 style="font-size:36px">Enter PIN</h2>
-        <div class="pin-dots">${S.settings.pin.split("").map((_, i) => `<i class="${i < entered.length ? "on" : ""}"></i>`).join("")}</div>
-        <div class="pin-err" id="pinErr"></div>
-        <div class="pin-pad">${[1,2,3,4,5,6,7,8,9].map((n) => `<button data-k="${n}">${n}</button>`).join("")}
-        <button data-k="x" style="font-size:18px">Cancel</button><button data-k="0">0</button><button data-k="b" style="font-size:22px">⌫</button></div>`;
-    };
-    draw();
-    document.body.appendChild(w);
-    w.addEventListener("click", (e) => {
-      const k = e.target.closest("[data-k]")?.dataset.k;
-      if (!k) return;
-      if (k === "x") return w.remove();
-      if (k === "b") entered = entered.slice(0, -1);
-      else entered += k;
-      if (entered.length >= S.settings.pin.length) {
-        if (entered === S.settings.pin) { w.remove(); return showArtist(); }
-        entered = "";
-        draw();
-        $("#pinErr", w).textContent = "Wrong PIN";
-        $(".pin-pad", w).classList.add("shake");
-        return;
-      }
-      draw();
-    });
+  function confirmOrder() {
+    const f = S.flow;
+    if (f.step !== "pay" || !f.token || !f.draft) return toast("No order is waiting for payment.");
+    if (orders().some((o) => o.token === f.token)) return toast("This order was already confirmed.");
+    const { kind, type, price } = f.draft;
+    if (kind === "spot" && !spotFits(type)) return toast("That no longer fits today. Choose Post it instead.", 3500);
+    if (kind === "post" && !canPost()) return toast("Bookings are paused.");
+    pushUndo(`order #${S.event.nextNumber}`);
+    const now = Date.now();
+    const o = { id: "o" + now, token: f.token, no: S.event.nextNumber, type, kind, price, status: "paid", confirmedAt: now, collectedAt: null, share: null };
+    if (kind === "spot") o.time = nextSlot(type, now);
+    else { o.time = null; o.postBy = now + S.settings.postDays * 86400000; }
+    S.event.orders.push(o);
+    S.event.nextNumber += 1;
+    S.flow = { step: kind === "post" ? "details" : "booked", draft: null, token: null, bookedId: o.id };
+    if (!save()) return;
+    if (mode === "artist") showCustomer(); else renderCustomer();
   }
 
+  /* ---------------- Mode switching ---------------- */
   function showArtist() {
     mode = "artist";
     $("#customer").classList.add("hidden");
@@ -338,90 +399,78 @@
   }
 
   function renderPending() {
-    const f = S.flow, box = $("#pendingBox"), st = S.settings;
-    if (f.step === "pay") {
-      const slot = nextSlot();
-      const late = slot > todayAt(st.closeTime);
-      const blocked = !canBook();
+    const f = S.flow, box = $("#pendingBox");
+    if (f.step === "pay" && f.draft) {
+      const d = f.draft;
+      const fits = d.kind === "spot" ? spotFits(d.type) : canPost();
       box.innerHTML = `<div class="pending">
-        <div class="row" style="justify-content:space-between"><h3 style="margin:0;font-size:28px">Customer is on the payment screen</h3>
-          <span style="font-size:18px">Will be order <strong>#${S.event.nextNumber}</strong> · collect at <strong>${fmtTime(slot)}</strong> (if confirmed now)</span></div>
-        ${late ? `<p style="color:#B3260A;font-weight:700">⚠ This collection time is after your closing time (${esc(st.closeTime)}).</p>` : ""}
-        ${blocked ? `<p style="color:#B3260A;font-weight:700">⚠ ${S.event.paused ? "Bookings are paused." : "Capacity is full."} Resume or raise capacity before confirming.</p>` : ""}
-        <div class="row">
-          <label class="verify"><input type="checkbox" id="verified"> I have received ${euro(st.price)} (QR or cash)</label>
-          <button class="btn primary big" id="confirmBtn" disabled>Confirm payment &amp; create order</button>
-        </div>
-        <div class="row"><button class="btn small" id="cancelFlow">Cancel this booking (no payment)</button>
-          <span class="note">Order number and collection time are only assigned when you confirm.</span></div></div>`;
+        <div class="row" style="justify-content:space-between"><h3 style="margin:0;font-size:28px">Waiting for payment: ${euro(d.price)}</h3>
+          <span style="font-size:18px">${TYPES[d.type].label} · ${d.kind === "post" ? "post" : `collect ${fmtTime(nextSlot(d.type))}`} · order <strong>#${S.event.nextNumber}</strong></span></div>
+        ${fits ? "" : `<p style="color:#B3260A;font-weight:700">⚠ This doesn’t fit today any more. Cancel and choose Post it.</p>`}
+        <div class="row"><label class="verify"><input type="checkbox" id="verified"> I have received ${euro(d.price)}</label>
+          <button class="btn primary big" id="confirmBtn" disabled>Confirm payment</button></div>
+        <div class="row"><button class="btn small" id="cancelFlow">Cancel this order</button></div></div>`;
       const cb = $("#verified"), btn = $("#confirmBtn");
-      cb.addEventListener("change", () => { btn.disabled = !cb.checked || blocked; });
-      btn.addEventListener("click", confirmOrder);
+      cb.addEventListener("change", () => { btn.disabled = !cb.checked || !fits; });
+      btn.addEventListener("click", () => { btn.disabled = true; confirmOrder(); });
       $("#cancelFlow").addEventListener("click", cancelFlow);
-    } else if (f.step === "info" || f.step === "photo") {
+    } else if (f.step === "pick" || f.step === "details") {
       box.innerHTML = `<div class="pending" style="border-width:1.5px"><div class="row" style="justify-content:space-between">
-        <span style="font-size:20px">A customer is on the <strong>${f.step === "info" ? "instructions" : "photo"}</strong> screen. Tap <em>Next</em> there once the photo is taken.</span>
-        <button class="btn small" id="cancelFlow">Cancel booking</button></div></div>`;
-      $("#cancelFlow").addEventListener("click", cancelFlow);
+        <span style="font-size:20px">${f.step === "pick" ? "An order is being started." : "The customer is entering their postal address."}</span>
+        ${f.step === "pick" ? `<button class="btn small" id="cancelFlow">Cancel</button>` : `<button class="btn small" id="backToCustomer">Back to customer</button>`}</div></div>`;
+      $("#cancelFlow")?.addEventListener("click", cancelFlow);
+      $("#backToCustomer")?.addEventListener("click", showCustomer);
     } else box.innerHTML = "";
   }
 
   async function cancelFlow() {
-    if (!(await modal({ title: "Cancel this booking?", body: "No order will be created. The tablet returns to the welcome screen.", ok: "Yes, cancel" }))) return;
-    S.flow = { step: "welcome", token: null, bookedId: null };
+    if (!(await modal({ title: "Cancel this order?", body: "No order will be created.", ok: "Yes, cancel" }))) return;
+    S.flow = structuredClone(DEFAULTS.flow);
     save();
     renderArtist();
     renderCustomer();
   }
 
-  function confirmOrder() {
-    const btn = $("#confirmBtn");
-    if (btn) btn.disabled = true; // duplicate-tap guard
-    const f = S.flow;
-    if (f.step !== "pay" || !f.token) return toast("No booking is waiting for payment.");
-    if (!$("#verified")?.checked) return toast("Tick the box once you’ve checked the payment.");
-    if (S.event.paused) return toast("Bookings are paused.");
-    if (remaining() <= 0) return toast("Capacity reached — no more orders.");
-    if (orders().some((o) => o.token === f.token)) return toast("This booking was already confirmed.");
-    pushUndo(`booking #${S.event.nextNumber}`);
-    const now = Date.now();
-    const o = { id: "o" + now, token: f.token, no: S.event.nextNumber, price: Number(S.settings.price), time: nextSlot(now), status: "paid", confirmedAt: now, collectedAt: null };
-    S.event.orders.push(o);
-    S.event.nextNumber += 1;
-    S.flow = { step: "booked", token: null, bookedId: o.id };
-    if (!save()) return;
-    showCustomer();
-  }
-
   function renderStats() {
-    const os = orders(), c = (s) => os.filter((o) => o.status === s).length;
-    const upcoming = os.filter((o) => o.status !== "collected").sort((a, b) => a.time - b.time)[0];
+    const os = orders(), sp = spotOrders(), po = os.filter((o) => o.kind === "post");
+    const c = (s) => sp.filter((o) => o.status === s).length;
+    const upcoming = sp.filter((o) => o.status !== "collected").sort((a, b) => a.time - b.time)[0];
     const stats = [
-      ["Capacity", S.settings.capacity],
-      ["Confirmed", os.length],
-      ["Remaining", remaining(), true],
+      ["Places left", placesLeft(), true],
       ["Waiting", c("paid")],
       ["In progress", c("progress")],
       ["Ready", c("ready")],
       ["Collected", c("collected")],
-      ["Next collection", upcoming ? `${fmtTime(upcoming.time)}` : "—"],
+      ["To post", po.filter((o) => o.status !== "posted").length],
+      ["Next collection", upcoming ? fmtTime(upcoming.time) : "—"],
       ["Takings", euro(os.reduce((s, o) => s + o.price, 0))],
     ];
-    $("#statsBox").innerHTML = `<div class="stats">${stats.map(([l, n, hl]) => `<div class="stat ${hl ? "hl" : ""}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join("")}</div>`;
+    const cut = S.settings.limitByClosing ? `<p class="stat-note">Places left counts down automatically to fit before closing (${esc(S.settings.closeTime)}).</p>` : "";
+    $("#statsBox").innerHTML = `<div class="stats">${stats.map(([l, n, hl]) => `<div class="stat ${hl ? "hl" : ""}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join("")}</div>${cut}`;
   }
 
   function orderRow(o) {
+    const sts = o.kind === "spot" ? SPOT_STATUSES : POST_STATUSES;
+    const share = o.share === true ? " · OK TO SHARE" : o.share === false ? " · DON’T SHARE" : "";
+    const when = o.kind === "spot"
+      ? `<button class="time" data-edit="${o.id}" style="background:none;border:0;text-align:left;padding:0">${fmtTime(o.time)}<small>collect · tap to edit</small></button>`
+      : `<div class="time post">Post<small>by ${fmtDate(o.postBy)}</small></div>`;
+    const addr = o.kind === "post" ? `<div class="addr-line">${o.name ? `<strong>${esc(o.name)}</strong>${o.email ? " · " + esc(o.email) : ""}${o.address ? "<br>" + esc(o.address).replace(/\n/g, ", ") : ""}` : `<em>No address yet</em> <button class="btn small" data-addr="${o.id}">Add address</button>`}</div>` : "";
     return `<div class="order st-${o.status}" data-id="${o.id}">
-      <div class="no">#${o.no}<small>${euro(o.price)} PAID${o.share === true ? " · OK TO SHARE" : o.share === false ? " · DON’T SHARE" : ""}</small></div>
-      <button class="time" data-edit="${o.id}" style="background:none;border:0;text-align:left;padding:0">${fmtTime(o.time)}<small>collect · tap to edit</small></button>
-      <div class="ctrl">${STATUSES.map(([k, l]) => `<button class="seg ${o.status === k ? "cur" : ""}" data-st="${k}" data-id="${o.id}">${l}</button>`).join("")}</div></div>`;
+      <div class="no">#${o.no}<small>${TYPES[o.type].label.toUpperCase()} · ${euro(o.price)}${share}</small></div>
+      ${when}
+      <div class="ctrl">${sts.map(([k, l]) => `<button class="seg ${o.status === k ? "cur" : ""}" data-st="${k}" data-id="${o.id}">${l}</button>`).join("")}</div>${addr}</div>`;
   }
   function renderOrders() {
-    const os = [...orders()].sort((a, b) => a.time - b.time || a.no - b.no);
-    const q = os.filter((o) => o.status !== "collected");
-    const done = os.filter((o) => o.status === "collected");
+    const sp = spotOrders().sort((a, b) => a.time - b.time || a.no - b.no);
+    const po = orders().filter((o) => o.kind === "post").sort((a, b) => a.no - b.no);
+    const q = sp.filter((o) => o.status !== "collected");
+    const done = sp.filter((o) => o.status === "collected");
+    const toPost = po.filter((o) => o.status !== "posted");
+    const posted = po.filter((o) => o.status === "posted");
     $("#queueBox").innerHTML = q.length ? q.map(orderRow).join("") : `<p class="empty">Nothing outstanding.</p>`;
-    $("#collectedBox").innerHTML = done.length ? done.map(orderRow).join("") : `<p class="empty">No portraits collected yet.</p>`;
+    $("#postBox").innerHTML = toPost.length ? toPost.map(orderRow).join("") : `<p class="empty">Nothing to post.</p>`;
+    $("#collectedBox").innerHTML = [...done, ...posted].length ? [...done, ...posted].map(orderRow).join("") : `<p class="empty">Nothing handed over yet.</p>`;
   }
 
   function setStatus(id, status) {
@@ -429,35 +478,46 @@
     if (!o || o.status === status) return;
     pushUndo(`#${o.no} → ${STATUS_LABEL[status]}`);
     o.status = status;
-    o.collectedAt = status === "collected" ? Date.now() : null;
+    o.collectedAt = status === "collected" || status === "posted" ? Date.now() : null;
     save();
     renderArtist();
   }
 
   async function editTime(id) {
     const o = orders().find((x) => x.id === id);
-    if (!o) return;
-    const hhmm = new Date(o.time).toTimeString().slice(0, 5);
-    const v = await modal({ title: `Collection time for #${o.no}`, body: "Order number and status stay the same.", ok: "Save time", input: { type: "time", value: hhmm } });
+    if (!o || o.kind !== "spot") return;
+    const v = await modal({ title: `Collection time for #${o.no}`, body: "Order number and status stay the same.", ok: "Save time", input: { type: "time", value: new Date(o.time).toTimeString().slice(0, 5) } });
     if (!v) return;
     const t = todayAt(v, o.time);
-    if (orders().some((x) => x.id !== id && x.time === t)) return toast(`Another order already has ${v}.`, 3500);
+    if (spotOrders().some((x) => x.id !== id && x.time === t)) return toast(`Another order already has ${v}.`, 3500);
     pushUndo(`#${o.no} time`);
     o.time = t;
     save();
     renderArtist();
   }
 
+  async function addAddress(id) {
+    const o = orders().find((x) => x.id === id);
+    if (!o) return;
+    const v = await modal({ title: `Address for #${o.no}`, body: "Name, email and full postal address on one line.", ok: "Save", input: { value: "" } });
+    if (!v) return;
+    o.name = v.trim();
+    o.email = "";
+    o.address = "";
+    save();
+    renderArtist();
+  }
+
   function shiftTimes(mins) {
-    const waiting = orders().filter((o) => o.status === "paid" || o.status === "progress");
+    const waiting = spotOrders().filter((o) => o.status === "paid" || o.status === "progress");
     if (!waiting.length) return toast("No waiting orders to shift.");
-    const others = new Set(orders().filter((o) => !waiting.includes(o)).map((o) => o.time));
+    const others = new Set(spotOrders().filter((o) => !waiting.includes(o)).map((o) => o.time));
     if (waiting.some((o) => others.has(o.time + mins * MIN))) return toast("That would clash with another order’s time.", 3500);
     pushUndo(`shift ${mins > 0 ? "+" : ""}${mins} min`);
     waiting.forEach((o) => (o.time += mins * MIN));
     save();
     renderArtist();
-    toast(`${waiting.length} waiting order${waiting.length > 1 ? "s" : ""} moved ${mins > 0 ? "later" : "earlier"} by ${Math.abs(mins)} min. Update their cards if needed.`, 4000);
+    toast(`${waiting.length} waiting order${waiting.length > 1 ? "s" : ""} moved ${mins > 0 ? "later" : "earlier"} by ${Math.abs(mins)} min.`, 4000);
   }
 
   $("#artist").addEventListener("click", (e) => {
@@ -465,6 +525,8 @@
     if (s) return setStatus(s.dataset.id, s.dataset.st);
     const ed = e.target.closest("[data-edit]");
     if (ed) return editTime(ed.dataset.edit);
+    const ad = e.target.closest("[data-addr]");
+    if (ad) return addAddress(ad.dataset.addr);
     const sh = e.target.closest("[data-shift]");
     if (sh) return shiftTimes(Number(sh.dataset.shift));
   });
@@ -475,7 +537,6 @@
     save();
     renderArtist();
     renderCustomer();
-    toast(S.event.paused ? "Bookings paused — customers see ‘temporarily unavailable’." : "Bookings open again.");
   });
 
   $("#undoBtn").addEventListener("click", async () => {
@@ -487,8 +548,7 @@
     S.event.paused = snap.paused;
     S.event.nextNumber = snap.nextNumber;
     S.event.orders = snap.orders;
-    // If the undone action was a booking, the customer flow returns to the payment step.
-    if (S.flow.step === "booked" && !S.event.orders.some((o) => o.id === S.flow.bookedId)) S.flow = snap.flow;
+    if (["booked", "details"].includes(S.flow.step) && !S.event.orders.some((o) => o.id === S.flow.bookedId)) S.flow = structuredClone(DEFAULTS.flow);
     save();
     renderArtist();
     renderCustomer();
@@ -496,32 +556,37 @@
   });
 
   /* ---------------- Settings, backup, reset ---------------- */
+  function amountsInUse() {
+    const set = new Set();
+    Object.keys(TYPES).forEach((t) => set.add(priceOf(t, "spot")));
+    return [...set].sort((a, b) => a - b);
+  }
   function renderSettings() {
     const st = S.settings;
-    const qrPreview = st.qrImage ? `<img class="qr-thumb" src="${st.qrImage}" alt="">` : qrFromUrl(st.qrUrl) ? `<div class="qr-thumb">${qrFromUrl(st.qrUrl)}</div>` : `<img class="qr-thumb" src="qr.jpg" alt="">`;
+    const linkFields = amountsInUse().map((a) => `<div class="field full"><label>Payment link for ${euro(a)}</label><input data-link="${a}" type="url" placeholder="https://…" value="${esc(st.payLinks[String(a)] || "")}"></div>`).join("");
     $("#settingsBox").innerHTML = `
     <details class="panel" id="setPanel"><summary>Event settings</summary>
       <div class="form">
-        <div class="field full"><label>Event name</label><input id="s_eventName" value="${esc(st.eventName)}"></div>
-        <div class="field"><label>Portrait price (€)</label><input id="s_price" type="number" min="0" step="0.5" inputmode="decimal" value="${st.price}"></div>
-        <div class="field"><label>Daily capacity</label><input id="s_capacity" type="number" min="1" inputmode="numeric" value="${st.capacity}"><span class="hint">Can be changed any time. Can’t go below the ${orders().length} order(s) already booked.</span></div>
         <div class="field"><label>Opening time</label><input id="s_openTime" type="time" value="${esc(st.openTime)}"></div>
         <div class="field"><label>Closing time</label><input id="s_closeTime" type="time" value="${esc(st.closeTime)}"></div>
-        <div class="field"><label>Collection interval (min)</label><input id="s_intervalMins" type="number" min="5" inputmode="numeric" value="${st.intervalMins}"><span class="hint">Collection time = tablet clock + this, rounded up to 5 min. Existing times are kept.</span></div>
-        <div class="field"><label>Auto-return to customer mode after (min idle, 0 = off)</label><input id="s_idleMins" type="number" min="0" inputmode="numeric" value="${st.idleMins}"></div>
+        <div class="field full"><label class="check"><input id="s_limit" type="checkbox" ${st.limitByClosing ? "checked" : ""}> Count places down automatically so every portrait is ready by closing time</label></div>
+        <div class="field"><label>Daily capacity (single portraits)</label><input id="s_capacity" type="number" min="1" inputmode="numeric" value="${st.capacity}"><span class="hint">Each order uses one place, couples included.</span></div>
+        <div class="field"><label>Minutes per portrait (collection interval)</label><input id="s_intervalMins" type="number" min="5" inputmode="numeric" value="${st.intervalMins}"></div>
+        <div class="field"><label>Extra minutes for couples</label><input id="s_extraMins" type="number" min="0" inputmode="numeric" value="${st.extraMins}"></div>
+        <div class="field"><label>Extra minutes for a dog (on top)</label><input id="s_dogMins" type="number" min="0" inputmode="numeric" value="${st.dogMins ?? 5}"></div>
+        <div class="field"><label>Single (€)</label><input id="p_single" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.single}"></div>
+        <div class="field"><label>Couple (€)</label><input id="p_couple" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.couple}"></div>
+        <div class="field"><label>Couple + dog (€)</label><input id="p_coupledog" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.coupledog}"></div>
+        <div class="field"><label>Extra for posting (€)</label><input id="s_postExtra" type="number" min="0" step="0.5" inputmode="decimal" value="${st.postExtra}"></div>
+        <div class="field"><label>Post within (days)</label><input id="s_postDays" type="number" min="1" inputmode="numeric" value="${st.postDays}"></div>
+        <div class="field"><label>Back to customer screen after (min idle, 0 = off)</label><input id="s_idleMins" type="number" min="0" inputmode="numeric" value="${st.idleMins}"></div>
       </div>
       <div class="btn-row" style="margin-top:16px"><button class="btn primary" id="saveSettings">Save settings</button></div>
     </details>
-    <details class="panel"><summary>Payment QR code</summary>
-      <div class="form">
-        <div class="field full"><label>Payment link (e.g. your Tikkie, bunq.me or Mollie link)</label><input id="s_qrUrl" type="url" placeholder="https://…" value="${esc(st.qrUrl)}">
-          <span class="hint">Leave empty to use your built-in Taal Café QR. An uploaded image takes priority over both.</span></div>
-        <div class="field full"><label>…or upload an image of your QR code</label><input id="s_qrFile" type="file" accept="image/*"></div>
-        <div class="field full"><label>Payment instructions shown to customers</label><textarea id="s_payNote" rows="2">${esc(st.payNote)}</textarea></div>
-      </div>
-      <div class="btn-row" style="margin-top:16px">${qrPreview}
-        <button class="btn primary" id="saveQr">Save payment settings</button>
-        ${st.qrImage ? `<button class="btn" id="clearQrImg">Remove uploaded image</button>` : ""}</div>
+    <details class="panel" id="payPanel"><summary>Payment links</summary>
+      <p class="hint" style="margin:12px 0 0">One payment request per amount (Tikkie, Rabobank, bunq…). The app turns each link into a QR code, offline. An amount with no link shows “Please ask me”.</p>
+      <div class="form">${linkFields}</div>
+      <div class="btn-row" style="margin-top:16px"><button class="btn primary" id="saveLinks">Save payment links</button></div>
     </details>
     <details class="panel"><summary>Backup &amp; reset</summary>
       <div class="btn-row" style="margin-top:16px">
@@ -531,7 +596,7 @@
       </div>
       <div class="btn-row" style="margin-top:24px;border-top:1px solid var(--ink-5);padding-top:24px">
         <button class="btn danger" id="resetBtn">Start new event (reset orders)</button>
-        <span class="hint" style="font-size:15px;color:var(--ink-3)">Clears orders. Keeps settings, PIN and payment QR.</span>
+        <span class="hint" style="font-size:15px;color:var(--ink-3)">Clears orders and addresses. Keeps settings and payment links. Export posted orders first!</span>
       </div>
     </details>`;
 
@@ -539,56 +604,34 @@
       const n = (id) => Number($(id).value);
       const cap = Math.round(n("#s_capacity"));
       if (!(cap >= 1)) return toast("Capacity must be at least 1.");
-      if (cap < orders().length) return toast(`Capacity can’t be below the ${orders().length} orders already booked.`, 3500);
-      if (!(n("#s_intervalMins") >= 5)) return toast("Interval must be at least 5 minutes.");
+      if (cap < usedSlots()) return toast(`Capacity can’t be below the ${usedSlots()} places already booked.`, 3500);
+      if (!(n("#s_intervalMins") >= 5)) return toast("Minutes per portrait must be at least 5.");
       if (!$("#s_openTime").value || !$("#s_closeTime").value) return toast("Set opening and closing times.");
       Object.assign(st, {
-        eventName: $("#s_eventName").value.trim() || DEFAULTS.settings.eventName,
-        price: Math.max(0, n("#s_price")),
-        capacity: cap,
         openTime: $("#s_openTime").value,
         closeTime: $("#s_closeTime").value,
+        limitByClosing: $("#s_limit").checked,
+        capacity: cap,
         intervalMins: Math.round(n("#s_intervalMins")),
+        extraMins: Math.max(0, Math.round(n("#s_extraMins"))),
+        dogMins: Math.max(0, Math.round(n("#s_dogMins"))),
+        postExtra: Math.max(0, n("#s_postExtra")),
+        postDays: Math.max(1, Math.round(n("#s_postDays"))),
         idleMins: Math.max(0, n("#s_idleMins")),
+        prices: { single: Math.max(0, n("#p_single")), couple: Math.max(0, n("#p_couple")), coupledog: Math.max(0, n("#p_coupledog")) },
       });
-      if (save()) { toast("Settings saved."); renderArtist(); renderCustomer(); bumpIdle(); }
+      if (save()) { toast("Settings saved."); renderSettings(); $("#setPanel").open = true; renderArtist(); bumpIdle(); }
     };
-    $("#saveQr").onclick = () => {
-      const u = $("#s_qrUrl").value.trim();
-      if (u && !validPayUrl(u)) return toast("That link doesn’t look valid — it should start with https://", 3500);
-      st.qrUrl = u;
-      st.payNote = $("#s_payNote").value.trim() || DEFAULTS.settings.payNote;
-      if (save()) { toast(st.qrImage || u ? "Payment settings saved." : "Saved — but no QR is set yet. Customers will be asked to see you."); renderSettings(); $("#settingsBox details:nth-child(2)").open = true; }
+    $("#saveLinks").onclick = () => {
+      const links = {};
+      for (const inp of document.querySelectorAll("[data-link]")) {
+        const v = inp.value.trim();
+        if (v && !validPayUrl(v)) return toast(`The link for €${inp.dataset.link} should start with https://`, 3500);
+        if (v) links[inp.dataset.link] = v;
+      }
+      st.payLinks = links;
+      if (save()) { toast("Payment links saved."); renderSettings(); $("#payPanel").open = true; }
     };
-    $("#s_qrFile").onchange = (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onerror = () => toast("Couldn’t read that image.");
-      reader.onload = () => {
-        const img = new Image();
-        img.onerror = () => toast("That file isn’t an image the tablet can show.");
-        img.onload = () => {
-          const max = 800, k = Math.min(1, max / Math.max(img.width, img.height));
-          const c = document.createElement("canvas");
-          c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-          const ctx = c.getContext("2d");
-          ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-          ctx.imageSmoothingEnabled = false;
-          ctx.drawImage(img, 0, 0, c.width, c.height);
-          const prev = st.qrImage;
-          st.qrImage = c.toDataURL("image/png");
-          if (!save()) { st.qrImage = prev; return; }
-          toast("QR image saved.");
-          renderSettings();
-          $("#settingsBox details:nth-child(2)").open = true;
-        };
-        img.src = reader.result;
-      };
-      reader.readAsDataURL(file);
-    };
-    const clr = $("#clearQrImg");
-    if (clr) clr.onclick = () => { st.qrImage = ""; save(); renderSettings(); $("#settingsBox details:nth-child(2)").open = true; };
     $("#csvBtn").onclick = exportCSV;
     $("#jsonBtn").onclick = () => download(`live-portraits-backup-${stamp()}.json`, JSON.stringify(S, null, 2), "application/json");
     $("#restoreFile").onchange = restore;
@@ -598,9 +641,8 @@
   const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
   function download(name, text, type) {
     try {
-      const blob = new Blob([text], { type });
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      a.href = URL.createObjectURL(new Blob([text], { type }));
       a.download = name;
       document.body.appendChild(a);
       a.click();
@@ -608,9 +650,14 @@
     } catch (e) { toast("Export failed: " + e.message); }
   }
   function exportCSV() {
-    const rows = [["order_number", "price_eur", "collection_time", "status", "confirmed_at", "collected_at", "ok_to_share"]];
-    [...orders()].sort((a, b) => a.no - b.no).forEach((o) =>
-      rows.push([o.no, o.price, new Date(o.time).toLocaleString("nl-NL"), STATUS_LABEL[o.status], new Date(o.confirmedAt).toLocaleString("nl-NL"), o.collectedAt ? new Date(o.collectedAt).toLocaleString("nl-NL") : "", o.share == null ? "" : o.share ? "yes" : "no"]));
+    const rows = [["order_number", "type", "delivery", "price_eur", "collection_time_or_post_by", "status", "confirmed_at", "handed_over_at", "ok_to_share", "name", "email", "address"]];
+    [...orders()].sort((a, b) => a.no - b.no).forEach((o) => rows.push([
+      o.no, TYPES[o.type].label, o.kind === "post" ? "post" : "on the spot", o.price,
+      o.kind === "spot" ? new Date(o.time).toLocaleString("nl-NL") : fmtDate(o.postBy),
+      STATUS_LABEL[o.status], new Date(o.confirmedAt).toLocaleString("nl-NL"),
+      o.collectedAt ? new Date(o.collectedAt).toLocaleString("nl-NL") : "",
+      o.share == null ? "" : o.share ? "yes" : "no", o.name || "", o.email || "", (o.address || "").replace(/\n/g, ", "),
+    ]));
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
     download(`live-portraits-orders-${stamp()}.csv`, "﻿" + csv, "text/csv");
   }
@@ -623,15 +670,18 @@
         const d = JSON.parse(r.result);
         if (!d.settings || !d.event || !Array.isArray(d.event.orders)) throw new Error("not a backup file");
         if (!(await modal({ title: "Restore this backup?", body: `It contains ${d.event.orders.length} order(s). Current data on this tablet will be replaced.`, ok: "Restore", danger: true }))) return;
-        S = { settings: Object.assign({}, DEFAULTS.settings, d.settings), event: Object.assign({}, DEFAULTS.event, d.event), flow: structuredClone(DEFAULTS.flow) };
+        localStorage.setItem(KEY, JSON.stringify(d));
+        S = load();
+        S.flow = structuredClone(DEFAULTS.flow);
         save(); renderSettings(); renderArtist(); toast("Backup restored.");
       } catch (err) { toast("Couldn’t restore: " + err.message, 3500); }
     };
     r.readAsText(file);
   }
   async function resetEvent() {
-    const pendingWarn = ["info", "photo", "pay"].includes(S.flow.step) ? "<br><br><strong>⚠ A customer booking is in progress and will be cancelled.</strong>" : "";
-    if (!(await modal({ title: "Start a new event?", body: `This deletes all ${orders().length} order(s) and resets capacity to ${S.settings.capacity}. Settings and payment QR are kept.${pendingWarn}<br><br>Tip: export a CSV first.`, ok: "Continue…", danger: true }))) return;
+    const toPost = orders().filter((o) => o.kind === "post" && o.status !== "posted").length;
+    const warn = toPost ? `<br><br><strong>⚠ ${toPost} posted order(s) not sent yet — their addresses will be deleted. Export a CSV first.</strong>` : "";
+    if (!(await modal({ title: "Start a new event?", body: `This deletes all ${orders().length} order(s). Settings and payment links are kept.${warn}`, ok: "Continue…", danger: true }))) return;
     const typed = await modal({ title: "Type RESET to confirm", ok: "Reset event", danger: true, input: { value: "" } });
     if (!typed || typed.trim().toUpperCase() !== "RESET") return toast("Reset cancelled.");
     S.event = Object.assign(structuredClone(DEFAULTS.event), { startedAt: Date.now() });
@@ -641,21 +691,13 @@
 
   /* ---------------- Safeguards ---------------- */
   window.addEventListener("beforeunload", (e) => {
-    if (["info", "photo", "pay"].includes(S.flow.step)) { e.preventDefault(); e.returnValue = ""; }
+    if (["pick", "pay", "details"].includes(S.flow.step)) { e.preventDefault(); e.returnValue = ""; }
   });
-  window.addEventListener("storage", (e) => { if (e.key === KEY) { S = load(); mode === "artist" ? renderArtist() : renderCustomer(); } });
-  function net() { $("#net").classList.toggle("hidden", navigator.onLine); }
-  window.addEventListener("online", net);
-  window.addEventListener("offline", net);
-  net();
-  // Refresh "places left" / next slot every minute.
-  setInterval(() => { if (mode === "customer" && S.flow.step === "welcome") renderCustomer(); }, 30000);
+  setInterval(() => { if (mode === "customer" && S.flow.step === "sign") renderCustomer(); }, 30000);
   setInterval(() => { if (mode === "artist" && !document.querySelector(".modal-bg")) { renderStats(); if (S.flow.step === "pay" && !$("#verified")?.checked) renderPending(); } }, 30000);
 
-  if ("serviceWorker" in navigator && location.protocol !== "file:") {
-    navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW failed", e));
-  }
+  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW failed", e));
 
   renderCustomer();
-  window.__app = { get state() { return S; }, nextSlot };
+  window.__app = { get state() { return S; }, nextSlot, placesLeft, spotFits, save };
 })();

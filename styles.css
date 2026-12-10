@@ -267,3 +267,4 @@ details.panel summary { font-family: var(--f-display); font-size: 24px; cursor: 
 .home .picks.one { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .vbtn { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:170px; } .vbtn span { font-size:16px; font-weight:600; color: var(--ink-3); } .vbtn strong { font-family: var(--f-display); font-size:30px; font-weight:500; }
 .home .p-price { white-space: nowrap; }
+.breeds { display:flex; flex-wrap:wrap; gap:10px; } .breeds .btn { min-height:64px; font-size:20px; }

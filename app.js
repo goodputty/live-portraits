@@ -36,6 +36,7 @@
       limitByClosing: true,
       idleMins: 3,
       nextVoucher: 1,
+      breeds: [],
       payLinks: { "20": RABO, "40": RABO_COUPLE, "50": RABO_DOG, "15": RABO_MINI },
       extraMins: 5,
       dogMins: 5,
@@ -195,7 +196,7 @@
 
     if (f.step === "sign" || f.step === "pick") {
       html = renderHome();
-    } else if (f.step === "pay" && f.draft && f.draft.kind === "post") {
+    } else if (f.step === "pay" && f.draft && f.draft.kind === "post" && !qrFromUrl((st.payLinks || {})[String(f.draft.price)])) {
       const d = f.draft;
       html = `<section class="screen"><p class="eyebrow">Posted order</p><h2>${TYPES[d.type].label} · ${euro(d.price)}</h2>
         <p class="lead">Take the payment on your phone or in cash,<br>then tap Payment received.</p>
@@ -204,7 +205,7 @@
     } else if (f.step === "pay") {
       const d = f.draft;
       html = `<section class="screen"><h2>Scan to pay ${euro(d.price)}</h2>
-        <p class="pay-what">${d.type === "voucher" ? "Gift voucher" : d.type === "dogmini" ? "Mini dog portrait" : `${TYPES[d.type].label} portrait · ${d.kind === "post" ? "posted to you" : "collect today"}`}</p>
+        <p class="pay-what">${d.type === "voucher" ? "Gift voucher" : d.type === "dogmini" ? `Mini dog portrait${d.breed && d.breed !== "Other" ? " · " + esc(d.breed) : ""}` : `${TYPES[d.type].label} portrait · ${d.kind === "post" ? "posted to you" : "collect today"}`}</p>
         <div id="qrSlot"></div>
         <p class="lead">${esc(st.payNote)}</p>
         <p class="wait-note">Paying cash? Just hand it to me.</p>
@@ -249,7 +250,7 @@
         <button class="btn big primary" data-go="sign">Done</button></section>`;
     }
     el.innerHTML = html;
-    if (f.step === "pay") { if (f.draft.kind !== "post") renderQR($("#qrSlot"), f.draft.price); wireHold(); }
+    if (f.step === "pay") { if ($("#qrSlot")) renderQR($("#qrSlot"), f.draft.price); wireHold(); }
     if (f.step === "details") wireAddress();
   }
 
@@ -331,6 +332,8 @@
     if (go) return setStep(go.dataset.go === "pick" ? "sign" : go.dataset.go);
     if (e.target.closest("#openOrders")) return showArtist();
     if (e.target.closest("[data-voucher]")) { pickVoucher(); return; }
+    const dm = e.target.closest("[data-type=dogmini]");
+    if (dm && !dm.disabled) { pickBreed(); return; }
     const k = e.target.closest("[data-kind]");
     if (k) { S.flow.kind = k.dataset.kind; save(); return renderCustomer(); }
     const p = e.target.closest("[data-type]");
@@ -345,6 +348,23 @@
       return;
     }
   });
+
+  function pickBreed() {
+    const breeds = (S.settings.breeds || []).filter(Boolean);
+    const bg = document.createElement("div");
+    bg.className = "modal-bg";
+    bg.innerHTML = `<div class="modal" style="max-width:760px"><h3>Which dog?</h3>
+      <div class="breeds">${breeds.map((b) => `<button class="btn" data-b="${esc(b)}">${esc(b)}</button>`).join("")}<button class="btn" data-b="Other">Other</button></div>
+      ${breeds.length ? "" : `<p class="hint">Add your designs under Orders &amp; settings → Event settings.</p>`}
+      <div class="btn-row"><button class="btn ghost" data-b="">Cancel</button></div></div>`;
+    document.body.appendChild(bg);
+    bg.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-b]");
+      if (!b) return;
+      bg.remove();
+      if (b.dataset.b) setStep("pay", { draft: { kind: "sale", type: "dogmini", price: priceOf("dogmini", "spot"), breed: b.dataset.b }, token: String(Date.now()) + Math.random().toString(36).slice(2) });
+    });
+  }
 
   async function pickVoucher() {
     const vals = [["single", "1 person"], ["couple", "2 people"], ["coupledog", "2 people + dog"]].map(([t, l]) => [priceOf(t, "post"), l]);
@@ -383,11 +403,11 @@
     if (kind === "sale") {
       pushUndo(`dog mini sale`);
       const now0 = Date.now();
-      S.event.orders.push({ id: "o" + now0, token: f.token, no: null, type, kind, price, status: "sold", confirmedAt: now0, collectedAt: now0, time: null, share: null });
+      S.event.orders.push({ id: "o" + now0, token: f.token, no: null, type, kind, price, breed: f.draft.breed || "", status: "sold", confirmedAt: now0, collectedAt: now0, time: null, share: null });
       S.flow = { step: "sign", draft: null, token: null, bookedId: null, kind: S.flow.kind };
       save();
       renderCustomer();
-      return toast(`Dog mini sold · ${euro(price)}`);
+      return toast(`${f.draft.breed && f.draft.breed !== "Other" ? f.draft.breed : "Dog mini"} sold · ${euro(price)}`);
     }
     if (kind === "spot" && !spotFits(type)) return toast("That no longer fits today. Choose Post it instead.", 3500);
     if (kind === "post" && !canPost()) return toast("Bookings are paused.");
@@ -492,12 +512,15 @@
       ["Takings", euro(os.reduce((s, o) => s + o.price, 0))],
     ];
     const cut = S.settings.limitByClosing ? `<p class="stat-note">Places left counts down automatically to fit before closing (${esc(S.settings.closeTime)}).</p>` : "";
-    $("#statsBox").innerHTML = `<div class="stats">${stats.map(([l, n, hl]) => `<div class="stat ${hl ? "hl" : ""}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join("")}</div>${cut}`;
+    const tally = {};
+    os.filter((o) => o.kind === "sale").forEach((o) => { const k = o.breed || "Unknown"; tally[k] = (tally[k] || 0) + 1; });
+    const tallyHtml = Object.keys(tally).length ? `<p class="stat-note"><strong>Dog minis sold:</strong> ${Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)} ${n}`).join(" · ")}</p>` : "";
+    $("#statsBox").innerHTML = `<div class="stats">${stats.map(([l, n, hl]) => `<div class="stat ${hl ? "hl" : ""}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join("")}</div>${cut}${tallyHtml}`;
   }
 
   function orderRow(o) {
     if (o.kind === "voucher") return `<div class="order st-collected"><div class="no">${o.voucherNo}<small>GIFT VOUCHER · ${euro(o.price)}</small></div><div class="time post">Sold<small>valid until ${new Date(o.validUntil).toLocaleDateString("nl-NL")}</small></div><div class="ctrl"></div></div>`;
-    if (o.kind === "sale") return `<div class="order st-collected"><div class="no">Mini<small>DOG MINI · ${euro(o.price)}</small></div><div class="time post">Sold<small>${fmtTime(o.confirmedAt)}</small></div><div class="ctrl"></div></div>`;
+    if (o.kind === "sale") return `<div class="order st-collected"><div class="no">Mini<small>${esc((o.breed || "DOG MINI").toUpperCase())} · ${euro(o.price)}</small></div><div class="time post">Sold<small>${fmtTime(o.confirmedAt)}</small></div><div class="ctrl"></div></div>`;
     const sts = o.kind === "spot" ? SPOT_STATUSES : POST_STATUSES;
     const share = o.share === true ? " · OK TO SHARE" : o.share === false ? " · DON’T SHARE" : "";
     const when = o.kind === "spot"
@@ -628,6 +651,7 @@
         <div class="field"><label>Couple (€)</label><input id="p_couple" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.couple}"></div>
         <div class="field"><label>Couple + dog (€)</label><input id="p_coupledog" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.coupledog}"></div>
         <div class="field"><label>Dog mini (€)</label><input id="p_dogmini" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.dogmini}"></div>
+        <div class="field full"><label>Dog mini designs (one per line)</label><textarea id="s_breeds" rows="4" style="min-height:120px;font-size:19px;padding:10px 14px;border:1.5px solid var(--ink-4);font-family:inherit">${esc((st.breeds || []).join("\n"))}</textarea></div>
         <div class="field"><label>Extra for posting (€)</label><input id="s_postExtra" type="number" min="0" step="0.5" inputmode="decimal" value="${st.postExtra}"></div>
         <div class="field"><label>Post within (days)</label><input id="s_postDays" type="number" min="1" inputmode="numeric" value="${st.postDays}"></div>
         <div class="field"><label>Back to customer screen after (min idle, 0 = off)</label><input id="s_idleMins" type="number" min="0" inputmode="numeric" value="${st.idleMins}"></div>
@@ -669,6 +693,7 @@
         postExtra: Math.max(0, n("#s_postExtra")),
         postDays: Math.max(1, Math.round(n("#s_postDays"))),
         idleMins: Math.max(0, n("#s_idleMins")),
+        breeds: $("#s_breeds").value.split("\n").map((x) => x.trim()).filter(Boolean),
         prices: { single: Math.max(0, n("#p_single")), couple: Math.max(0, n("#p_couple")), coupledog: Math.max(0, n("#p_coupledog")), dogmini: Math.max(0, n("#p_dogmini")) },
       });
       if (save()) { toast("Settings saved."); renderSettings(); $("#setPanel").open = true; renderArtist(); bumpIdle(); }
@@ -701,13 +726,13 @@
     } catch (e) { toast("Export failed: " + e.message); }
   }
   function exportCSV() {
-    const rows = [["order_number", "type", "delivery", "price_eur", "collection_time_or_post_by", "status", "confirmed_at", "handed_over_at", "ok_to_share", "name", "email", "address"]];
+    const rows = [["order_number", "type", "delivery", "price_eur", "collection_time_or_post_by", "status", "confirmed_at", "handed_over_at", "ok_to_share", "dog_breed", "name", "email", "address"]];
     [...orders()].sort((a, b) => a.confirmedAt - b.confirmedAt).forEach((o) => rows.push([
       o.no ?? "", TYPES[o.type].label, o.kind === "post" ? "post" : o.kind === "sale" ? "take away" : o.kind === "voucher" ? `voucher ${o.voucherNo}` : "on the spot", o.price,
       o.kind === "spot" ? new Date(o.time).toLocaleString("nl-NL") : o.kind === "post" ? fmtDate(o.postBy) : o.kind === "voucher" ? "valid until " + new Date(o.validUntil).toLocaleDateString("nl-NL") : "",
       STATUS_LABEL[o.status], new Date(o.confirmedAt).toLocaleString("nl-NL"),
       o.collectedAt ? new Date(o.collectedAt).toLocaleString("nl-NL") : "",
-      o.share == null ? "" : o.share ? "yes" : "no", o.name || "", o.email || "", (o.address || "").replace(/\n/g, ", "),
+      o.share == null ? "" : o.share ? "yes" : "no", o.breed || "", o.name || "", o.email || "", (o.address || "").replace(/\n/g, ", "),
     ]));
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
     download(`live-portraits-orders-${stamp()}.csv`, "﻿" + csv, "text/csv");

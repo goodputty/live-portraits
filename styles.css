@@ -245,3 +245,25 @@ details.panel summary { font-family: var(--f-display); font-size: 24px; cursor: 
 .hold-btn.strong { border-color: var(--ink); color: var(--ink); min-height: 72px; padding: 0 32px; font-size: 19px; }
 .paid-btn { min-height: 64px; padding: 0 28px; border: 1px solid var(--ink-4); background: var(--paper); color: var(--ink-2); font-size: 17px; font-weight: 600; border-radius: 999px; }
 .paid-btn.strong { border-color: var(--ink); color: var(--ink); min-height: 72px; font-size: 19px; }
+
+/* ---------- v3: artist ordering screen ---------- */
+.home { min-height: 100dvh; padding: 24px 28px 28px; display: flex; flex-direction: column; gap: 18px; max-width: 1100px; margin: 0 auto; }
+.home-top { display: flex; gap: 1px; background: var(--paper-edge); border: 1px solid var(--paper-edge); }
+.ht { flex: 1; background: var(--paper); padding: 14px 18px; display: flex; flex-direction: column; }
+.ht .n { font-family: var(--f-display); font-size: 40px; line-height: 1; }
+.ht .l { font-size: 14px; font-weight: 600; letter-spacing: .06em; color: var(--ink-3); margin-top: 6px; text-transform: uppercase; }
+.ht.paused { background: var(--stop); color: #fff; font-weight: 700; font-size: 22px; justify-content: center; align-items: center; }
+.home-head { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+.home-head h2 { font-size: 30px; }
+.home .picks { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+.home .picks.one { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+.home .pick { min-height: 170px; }
+.home .p-sub { font-size: 18px; color: var(--ink-2); }
+.home .p-sub strong { font-family: var(--f-display); font-size: 26px; font-weight: 500; color: var(--ink); }
+.home-foot { margin-top: auto; display: flex; justify-content: flex-end; }
+.share-mini { display: flex; gap: 10px; align-items: center; font-size: 19px; color: var(--ink-2); }
+.share-mini .seg { min-width: 80px; min-height: 52px; }
+@media (orientation: portrait) { .home .picks, .home .picks.one { grid-template-columns: minmax(0, 1fr); } .home .pick { min-height: 110px; } }
+.home .picks.one { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vbtn { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:170px; } .vbtn span { font-size:16px; font-weight:600; color: var(--ink-3); } .vbtn strong { font-family: var(--f-display); font-size:30px; font-weight:500; }
+.home .p-price { white-space: nowrap; }

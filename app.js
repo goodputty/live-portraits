@@ -11,19 +11,22 @@
     single: { label: "Single", extra: 0 },
     couple: { label: "Couple", extra: 1 },
     coupledog: { label: "Couple + dog", extra: 1, dog: true },
+    dogmini: { label: "Dog mini", extra: 0, mini: true },
+    voucher: { label: "Gift voucher", extra: 0 },
   };
   const SPOT_STATUSES = [["paid", "Paid"], ["progress", "In progress"], ["ready", "Ready"], ["collected", "Collected"]];
   const POST_STATUSES = [["paid", "Paid"], ["painted", "Painted"], ["posted", "Posted"]];
-  const STATUS_LABEL = { paid: "Paid", progress: "In progress", ready: "Ready", collected: "Collected", painted: "Painted", posted: "Posted" };
+  const STATUS_LABEL = { issued: "Issued", sold: "Sold", paid: "Paid", progress: "In progress", ready: "Ready", collected: "Collected", painted: "Painted", posted: "Posted" };
 
   const RABO_OLD = "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=_jren15jTpiRNxU-HCm5lQ";
   const RABO = "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=ErH1SIyiRgW7BtkeKc2E-A";
   const RABO_COUPLE = "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=0pPE5dHJSQ-2raL2wBqs3g";
   const RABO_DOG = "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=-MiXep0dRvuWmziIYJQO8Q";
+  const RABO_MINI = "https://betaalverzoek.rabobank.nl/betaalverzoek/?id=ifasIO2lTHG13im_E_SKaw";
   const DEFAULTS = {
     settings: {
       eventName: "Portraits by Jun-Yi — Live Watercolour Portraits",
-      prices: { single: 20, couple: 40, coupledog: 50 },
+      prices: { single: 20, couple: 40, coupledog: 50, dogmini: 15 },
       postExtra: 4.95,
       postDays: 7,
       capacity: 16,
@@ -32,7 +35,8 @@
       closeTime: "17:00",
       limitByClosing: true,
       idleMins: 3,
-      payLinks: { "20": RABO, "40": RABO_COUPLE, "50": RABO_DOG },
+      nextVoucher: 1,
+      payLinks: { "20": RABO, "40": RABO_COUPLE, "50": RABO_DOG, "15": RABO_MINI },
       extraMins: 5,
       dogMins: 5,
       qrImage: "",
@@ -59,6 +63,8 @@
       st.payLinks = Object.assign({}, st.payLinks);
       if (!st.payLinks["20"] || st.payLinks["20"] === RABO_OLD) st.payLinks["20"] = RABO;
       if (!st.payLinks["40"]) st.payLinks["40"] = RABO_COUPLE;
+      if (!st.payLinks["15"]) st.payLinks["15"] = RABO_MINI;
+      if (st.prices.dogmini == null) st.prices = Object.assign({}, st.prices, { dogmini: 15 });
       if (!st.payLinks["50"]) st.payLinks["50"] = RABO_DOG;
       if (Number(st.postExtra) === 5) st.postExtra = 4.95;
       if (st.prices.couple === 35 && st.prices.coupledog === 45) st.prices = Object.assign({}, st.prices, { couple: 40, coupledog: 50 });
@@ -66,7 +72,7 @@
       const ev = Object.assign({}, DEFAULTS.event, d.event);
       ev.orders = (ev.orders || []).map((o) => Object.assign({ type: "single", kind: "spot" }, o));
       const fl = Object.assign({}, DEFAULTS.flow, d.flow);
-      if (!["sign", "pick", "pay", "details", "booked"].includes(fl.step)) fl.step = "sign";
+      if (!["sign", "pay", "details", "booked"].includes(fl.step)) fl.step = "sign";
       return { settings: st, event: ev, flow: fl };
     } catch (e) {
       console.error(e);
@@ -139,7 +145,7 @@
   const canPost = () => !S.event.paused;
 
   function pushUndo(label) {
-    S.event.undo.push({ label, snap: JSON.stringify({ paused: S.event.paused, nextNumber: S.event.nextNumber, orders: S.event.orders, flow: S.flow }) });
+    S.event.undo.push({ label, snap: JSON.stringify({ paused: S.event.paused, nextVoucher: S.settings.nextVoucher, nextNumber: S.event.nextNumber, orders: S.event.orders, flow: S.flow }) });
     if (S.event.undo.length > 30) S.event.undo.shift();
   }
 
@@ -172,11 +178,12 @@
 
   /* ---------------- Customer-facing screens ---------------- */
   const wordmark = `<img class="logo" src="logo.png" alt="Jun-Yi">`;
-  const artistZone = `<div class="artist-zone" id="artistEntry" aria-hidden="true"></div>`;
+  
 
   function setStep(step, extra = {}) {
     Object.assign(S.flow, { step }, extra);
     if (step === "sign") Object.assign(S.flow, { draft: null, token: null, bookedId: null });
+    if (step === "pick") S.flow.step = "sign";
     save();
     renderCustomer();
   }
@@ -186,39 +193,23 @@
     clearTimeout(bookedTimer);
     let html = "";
 
-    if (f.step === "sign") {
-      const left = placesLeft();
-      const readyNos = spotOrders().filter((o) => o.status === "ready").sort((a, b) => a.no - b.no).map((o) => o.no);
-      const readyLine = readyNos.length ? `<div class="ready-bar">Ready to collect: <strong>${readyNos.join(" · ")}</strong></div>` : "";
-      const status = S.event.paused
-        ? `<p class="next-time"><strong>Back in a moment</strong></p>`
-        : left > 0
-          ? `<p class="next-time">Ordering now? Your portrait will be ready at <strong>${fmtTime(nextSlot("single"))}</strong></p>`
-          : `<p class="next-time"><strong>Fully booked for today.</strong></p>`;
-      html = `<section class="screen welcome">${readyLine}<img class="sample" src="portrait.png" alt="A little painted portrait by Jun-Yi"><div class="welcome-col">${wordmark}
-        <h1 class="hero-title">Live Portraits</h1>
-        <p class="hero-sub">For yourself or as a gift, painted from a photo.</p>
-        <div class="facts"><div class="fact"><div class="num">${euro(st.prices.single)}</div><div class="lbl">PER PERSON</div></div>
-          <div class="fact"><div class="num">${left}</div><div class="lbl">PLACES LEFT</div></div></div>
-        ${status}</div>
-        <button class="new-order" id="newOrder">New order</button></section>${artistZone}`;
-    } else if (f.step === "pick") {
-      html = renderPick();
+    if (f.step === "sign" || f.step === "pick") {
+      html = renderHome();
     } else if (f.step === "pay" && f.draft && f.draft.kind === "post") {
       const d = f.draft;
       html = `<section class="screen"><p class="eyebrow">Posted order</p><h2>${TYPES[d.type].label} · ${euro(d.price)}</h2>
         <p class="lead">Take the payment on your phone or in cash,<br>then tap Payment received.</p>
-        <div class="pay-foot"><button class="btn ghost" data-go="pick">← Back</button>
-          <button class="paid-btn strong" id="paidBtn">Payment received</button><span></span></div></section>${artistZone}`;
+        <div class="pay-foot"><button class="btn ghost" data-go="sign">← Back</button>
+          <button class="paid-btn strong" id="paidBtn">Payment received</button><span></span></div></section>`;
     } else if (f.step === "pay") {
       const d = f.draft;
       html = `<section class="screen"><h2>Scan to pay ${euro(d.price)}</h2>
-        <p class="pay-what">${TYPES[d.type].label} portrait · ${d.kind === "post" ? "posted to you" : "collect today"}</p>
+        <p class="pay-what">${d.type === "voucher" ? "Gift voucher" : d.type === "dogmini" ? "Mini dog portrait" : `${TYPES[d.type].label} portrait · ${d.kind === "post" ? "posted to you" : "collect today"}`}</p>
         <div id="qrSlot"></div>
         <p class="lead">${esc(st.payNote)}</p>
         <p class="wait-note">Paying cash? Just hand it to me.</p>
-        <div class="pay-foot"><button class="btn ghost" data-go="pick">← Back</button>
-          <button class="paid-btn" id="paidBtn">Payment received</button><span></span></div></section>${artistZone}`;
+        <div class="pay-foot"><button class="btn ghost" data-go="sign">← Back</button>
+          <button class="paid-btn" id="paidBtn">Payment received</button><span></span></div></section>`;
     } else if (f.step === "details") {
       const o = orders().find((x) => x.id === f.bookedId);
       if (!o) return setStep("sign");
@@ -232,40 +223,63 @@
           <label>Country<input name="country" autocomplete="country-name" value="Netherlands" required></label>
           <button class="btn primary big" type="submit">Done</button>
         </form>
-        <p class="wait-note">Only used to post your portrait.</p></section>${artistZone}`;
+        <p class="wait-note">Only used to post your portrait.</p></section>`;
     } else if (f.step === "booked") {
       const o = orders().find((x) => x.id === f.bookedId);
       if (!o) return setStep("sign");
-      const share = o.share == null
-        ? `<div class="share-q"><p class="share-title">One quick question</p><p>May I share a photo of your portrait on Instagram?</p>
-            <div class="btn-row" style="justify-content:center"><button class="btn primary" data-share="yes">Yes, happy to</button><button class="btn" data-share="no">No, thanks</button></div></div>`
-        : `<p class="wait-note">${o.share ? "Thank you! I’ll tag @portraitsbyjunyi." : "No problem, I won’t share it."}</p>`;
+      if (o.kind === "voucher") {
+        html = `<section class="screen booked"><h2>Voucher sold</h2>
+          <div class="pair"><div><p class="eyebrow">Voucher no.</p><div class="big-num" style="font-size:clamp(80px,12vw,140px)">${o.voucherNo}</div></div>
+          <div><p class="eyebrow">Value</p><div class="big-time">${euro(o.price)}</div></div></div>
+          <p class="lead">Valid until <strong>${new Date(o.validUntil).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</strong></p>
+          <p class="wait-note">Write these on the voucher.</p>
+          <button class="btn big primary" data-go="sign">Done</button></section>`;
+        el.innerHTML = html;
+        return;
+      }
+      const share = `<div class="share-mini"><span>OK to share on Instagram?</span>
+          <button class="seg ${o.share === true ? "cur" : ""}" data-share="yes">Yes</button><button class="seg ${o.share === false ? "cur" : ""}" data-share="no">No</button></div>`;
       const main = o.kind === "spot"
         ? `<div class="pair"><div><p class="eyebrow">Order number</p><div class="big-num">${o.no}</div></div>
-            <div><p class="eyebrow">Collection time</p><div class="big-time">${fmtTime(o.time)}</div></div></div>`
+            <div><p class="eyebrow">Collect at</p><div class="big-time">${fmtTime(o.time)}</div></div></div>
+            <p class="wait-note">Write these on the collection card.</p>`
         : `<div class="pair"><div><p class="eyebrow">Order number</p><div class="big-num">${o.no}</div></div></div>
-            <p class="lead">I’ll post it to you by ${fmtDate(o.postBy)}.</p>`;
-      html = `<section class="screen booked"><h2>You’re booked!</h2>${main}${share}
-        <button class="btn big" data-go="sign">Done</button></section>${artistZone}`;
-      bookedTimer = setTimeout(() => { if (S.flow.step === "booked" && mode === "customer") setStep("sign"); }, 90000);
+            <p class="lead">Post by ${fmtDate(o.postBy)}.</p>`;
+      html = `<section class="screen booked"><h2>Order confirmed</h2>${main}${share}
+        <button class="btn big primary" data-go="sign">Done</button></section>`;
     }
     el.innerHTML = html;
     if (f.step === "pay") { if (f.draft.kind !== "post") renderQR($("#qrSlot"), f.draft.price); wireHold(); }
     if (f.step === "details") wireAddress();
   }
 
-  /* Artist picks what is being ordered (tablet facing the artist). */
-  function renderPick() {
-    const kind = (S.flow.draft && S.flow.draft.kind) || "spot";
-    const opts = Object.keys(TYPES).map((t) => {
+  /* The ordering screen: Jun-Yi's own view. Each tile shows its price and, for live
+     portraits, the collection time a customer would get if they ordered right now. */
+  function renderHome() {
+    const kind = S.flow.kind || "spot";
+    const left = placesLeft();
+    const live = ["single", "couple", "coupledog"].map((t) => {
       const ok = kind === "spot" ? spotFits(t) : canPost();
-      const sub = kind === "spot" ? (ok ? `Ready ${fmtTime(nextSlot(t))}` : "Doesn’t fit today") : `Posted by ${fmtDate(Date.now() + S.settings.postDays * 86400000)}`;
+      const sub = kind === "spot" ? (ok ? `Ready <strong>${fmtTime(nextSlot(t))}</strong>` : "Doesn’t fit today") : `Post by ${fmtDate(Date.now() + S.settings.postDays * 86400000)}`;
       return `<button class="pick" data-type="${t}" ${ok ? "" : "disabled"}><span class="p-name">${TYPES[t].label}</span><span class="p-price">${euro(priceOf(t, kind))}</span><span class="p-sub">${sub}</span></button>`;
     }).join("");
-    return `<section class="screen pick-screen"><p class="eyebrow">New order</p>
-      <div class="seg-toggle"><button data-kind="spot" class="${kind === "spot" ? "on" : ""}">On the spot</button><button data-kind="post" class="${kind === "post" ? "on" : ""}">Post it</button></div>
-      <div class="picks">${opts}</div>
-      <div class="back-row"><button class="btn ghost" data-go="sign">Cancel</button></div></section>${artistZone}`;
+    const waiting = spotOrders().filter((o) => o.status === "paid" || o.status === "progress").length;
+    const ready = spotOrders().filter((o) => o.status === "ready").map((o) => o.no);
+    return `<section class="home">
+      <div class="home-top">
+        <div class="ht"><span class="n">${left}</span><span class="l">places left</span></div>
+        <div class="ht"><span class="n">${waiting}</span><span class="l">waiting</span></div>
+        <div class="ht"><span class="n">${ready.length ? ready.join(" · ") : "—"}</span><span class="l">ready to collect</span></div>
+        ${S.event.paused ? `<div class="ht paused">Paused</div>` : ""}
+      </div>
+      <div class="home-head"><h2>Live portrait</h2>
+        <div class="seg-toggle"><button data-kind="spot" class="${kind === "spot" ? "on" : ""}">On the spot</button><button data-kind="post" class="${kind === "post" ? "on" : ""}">Post it</button></div></div>
+      <div class="picks">${live}</div>
+      <div class="home-head"><h2>Ready-made</h2></div>
+      <div class="picks one"><button class="pick" data-type="dogmini" ${S.event.paused ? "disabled" : ""}><span class="p-name">Dog mini</span><span class="p-price">${euro(priceOf("dogmini", "spot"))}</span><span class="p-sub">Take away now</span></button>
+        <button class="pick" data-voucher="1"><span class="p-name">Gift voucher</span><span class="p-price">from ${euro(priceOf("single", "post"))}</span><span class="p-sub">Postage included</span></button></div>
+      <div class="home-foot"><button class="btn" id="openOrders">Orders &amp; settings</button></div>
+    </section>`;
   }
 
   function renderQR(slot, amount) {
@@ -314,16 +328,14 @@
 
   $("#customer").addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]");
-    if (go) {
-      if (go.dataset.go === "pick") return setStep("pick");
-      return setStep(go.dataset.go);
-    }
-    if (e.target.closest("#newOrder")) return setStep("pick", { draft: { kind: "spot" } });
+    if (go) return setStep(go.dataset.go === "pick" ? "sign" : go.dataset.go);
+    if (e.target.closest("#openOrders")) return showArtist();
+    if (e.target.closest("[data-voucher]")) { pickVoucher(); return; }
     const k = e.target.closest("[data-kind]");
-    if (k) { S.flow.draft = { kind: k.dataset.kind }; save(); return renderCustomer(); }
+    if (k) { S.flow.kind = k.dataset.kind; save(); return renderCustomer(); }
     const p = e.target.closest("[data-type]");
     if (p && !p.disabled) {
-      const kind = S.flow.draft?.kind || "spot", type = p.dataset.type;
+      const type = p.dataset.type, kind = type === "dogmini" ? "sale" : (S.flow.kind || "spot");
       return setStep("pay", { draft: { kind, type, price: priceOf(type, kind) }, token: String(Date.now()) + Math.random().toString(36).slice(2) });
     }
     const sh = e.target.closest("[data-share]");
@@ -332,19 +344,51 @@
       if (o) { o.share = sh.dataset.share === "yes"; save(); renderCustomer(); }
       return;
     }
-    if (e.target.closest("#artistEntry")) {
-      const now = Date.now();
-      tapTimes = tapTimes.filter((t) => now - t < 1500);
-      tapTimes.push(now);
-      if (tapTimes.length >= 3) { tapTimes = []; showArtist(); }
-    }
   });
+
+  async function pickVoucher() {
+    const vals = [["single", "1 person"], ["couple", "2 people"], ["coupledog", "2 people + dog"]].map(([t, l]) => [priceOf(t, "post"), l]);
+    const bg = document.createElement("div");
+    bg.className = "modal-bg";
+    bg.innerHTML = `<div class="modal"><h3>Gift voucher value</h3>
+      <div class="btn-row" style="justify-content:center">${vals.map(([v, l]) => `<button class="btn big vbtn" data-v="${v}"><span>${l}</span><strong>${euro(v)}</strong></button>`).join("")}</div>
+      <p class="hint" style="text-align:center">Includes postage</p>
+      <div class="btn-row"><button class="btn" data-v="0">Cancel</button></div></div>`;
+    document.body.appendChild(bg);
+    bg.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-v]");
+      if (!b) return;
+      bg.remove();
+      const v = Number(b.dataset.v);
+      if (v) setStep("pay", { draft: { kind: "voucher", type: "voucher", price: v }, token: String(Date.now()) + Math.random().toString(36).slice(2) });
+    });
+  }
 
   function confirmOrder() {
     const f = S.flow;
     if (f.step !== "pay" || !f.token || !f.draft) return toast("No order is waiting for payment.");
     if (orders().some((o) => o.token === f.token)) return toast("This order was already confirmed.");
     const { kind, type, price } = f.draft;
+    if (kind === "voucher") {
+      pushUndo(`voucher V${String(S.settings.nextVoucher || 1).padStart(3, "0")}`);
+      const n0 = Date.now(), vno = "V" + String(S.settings.nextVoucher || 1).padStart(3, "0");
+      const until = new Date(n0); until.setFullYear(until.getFullYear() + 1);
+      const o = { id: "o" + n0, token: f.token, no: null, voucherNo: vno, validUntil: until.getTime(), type, kind, price, status: "issued", confirmedAt: n0, collectedAt: n0, time: null, share: null };
+      S.event.orders.push(o);
+      S.settings.nextVoucher = (S.settings.nextVoucher || 1) + 1;
+      S.flow = { step: "booked", draft: null, token: null, bookedId: o.id, kind: S.flow.kind };
+      save();
+      return renderCustomer();
+    }
+    if (kind === "sale") {
+      pushUndo(`dog mini sale`);
+      const now0 = Date.now();
+      S.event.orders.push({ id: "o" + now0, token: f.token, no: null, type, kind, price, status: "sold", confirmedAt: now0, collectedAt: now0, time: null, share: null });
+      S.flow = { step: "sign", draft: null, token: null, bookedId: null, kind: S.flow.kind };
+      save();
+      renderCustomer();
+      return toast(`Dog mini sold · ${euro(price)}`);
+    }
     if (kind === "spot" && !spotFits(type)) return toast("That no longer fits today. Choose Post it instead.", 3500);
     if (kind === "post" && !canPost()) return toast("Bookings are paused.");
     pushUndo(`order #${S.event.nextNumber}`);
@@ -354,7 +398,7 @@
     else { o.time = null; o.postBy = now + S.settings.postDays * 86400000; }
     S.event.orders.push(o);
     S.event.nextNumber += 1;
-    S.flow = { step: kind === "post" ? "details" : "booked", draft: null, token: null, bookedId: o.id };
+    S.flow = { step: kind === "post" ? "details" : "booked", draft: null, token: null, bookedId: o.id, kind: S.flow.kind };
     if (!save()) return;
     if (mode === "artist") showCustomer(); else renderCustomer();
   }
@@ -414,7 +458,7 @@
       cb.addEventListener("change", () => { btn.disabled = !cb.checked || !fits; });
       btn.addEventListener("click", () => { btn.disabled = true; confirmOrder(); });
       $("#cancelFlow").addEventListener("click", cancelFlow);
-    } else if (f.step === "pick" || f.step === "details") {
+    } else if (f.step === "details") {
       box.innerHTML = `<div class="pending" style="border-width:1.5px"><div class="row" style="justify-content:space-between">
         <span style="font-size:20px">${f.step === "pick" ? "An order is being started." : "The customer is entering their postal address."}</span>
         ${f.step === "pick" ? `<button class="btn small" id="cancelFlow">Cancel</button>` : `<button class="btn small" id="backToCustomer">Back to customer</button>`}</div></div>`;
@@ -442,6 +486,8 @@
       ["Ready", c("ready")],
       ["Collected", c("collected")],
       ["To post", po.filter((o) => o.status !== "posted").length],
+      ["Dog minis", os.filter((o) => o.kind === "sale").length],
+      ["Vouchers", os.filter((o) => o.kind === "voucher").length],
       ["Next collection", upcoming ? fmtTime(upcoming.time) : "—"],
       ["Takings", euro(os.reduce((s, o) => s + o.price, 0))],
     ];
@@ -450,6 +496,8 @@
   }
 
   function orderRow(o) {
+    if (o.kind === "voucher") return `<div class="order st-collected"><div class="no">${o.voucherNo}<small>GIFT VOUCHER · ${euro(o.price)}</small></div><div class="time post">Sold<small>valid until ${new Date(o.validUntil).toLocaleDateString("nl-NL")}</small></div><div class="ctrl"></div></div>`;
+    if (o.kind === "sale") return `<div class="order st-collected"><div class="no">Mini<small>DOG MINI · ${euro(o.price)}</small></div><div class="time post">Sold<small>${fmtTime(o.confirmedAt)}</small></div><div class="ctrl"></div></div>`;
     const sts = o.kind === "spot" ? SPOT_STATUSES : POST_STATUSES;
     const share = o.share === true ? " · OK TO SHARE" : o.share === false ? " · DON’T SHARE" : "";
     const when = o.kind === "spot"
@@ -467,7 +515,7 @@
     const q = sp.filter((o) => o.status !== "collected");
     const done = sp.filter((o) => o.status === "collected");
     const toPost = po.filter((o) => o.status !== "posted");
-    const posted = po.filter((o) => o.status === "posted");
+    const posted = po.filter((o) => o.status === "posted").concat(orders().filter((o) => o.kind === "sale" || o.kind === "voucher"));
     $("#queueBox").innerHTML = q.length ? q.map(orderRow).join("") : `<p class="empty">Nothing outstanding.</p>`;
     $("#postBox").innerHTML = toPost.length ? toPost.map(orderRow).join("") : `<p class="empty">Nothing to post.</p>`;
     $("#collectedBox").innerHTML = [...done, ...posted].length ? [...done, ...posted].map(orderRow).join("") : `<p class="empty">Nothing handed over yet.</p>`;
@@ -547,6 +595,7 @@
     const snap = JSON.parse(u.snap);
     S.event.paused = snap.paused;
     S.event.nextNumber = snap.nextNumber;
+    if (snap.nextVoucher != null) S.settings.nextVoucher = snap.nextVoucher;
     S.event.orders = snap.orders;
     if (["booked", "details"].includes(S.flow.step) && !S.event.orders.some((o) => o.id === S.flow.bookedId)) S.flow = structuredClone(DEFAULTS.flow);
     save();
@@ -558,7 +607,8 @@
   /* ---------------- Settings, backup, reset ---------------- */
   function amountsInUse() {
     const set = new Set();
-    Object.keys(TYPES).forEach((t) => set.add(priceOf(t, "spot")));
+    Object.keys(TYPES).filter((t) => t !== "voucher").forEach((t) => set.add(priceOf(t, "spot")));
+    ["single", "couple", "coupledog"].forEach((t) => set.add(priceOf(t, "post")));
     return [...set].sort((a, b) => a - b);
   }
   function renderSettings() {
@@ -577,6 +627,7 @@
         <div class="field"><label>Single (€)</label><input id="p_single" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.single}"></div>
         <div class="field"><label>Couple (€)</label><input id="p_couple" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.couple}"></div>
         <div class="field"><label>Couple + dog (€)</label><input id="p_coupledog" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.coupledog}"></div>
+        <div class="field"><label>Dog mini (€)</label><input id="p_dogmini" type="number" min="0" step="0.5" inputmode="decimal" value="${st.prices.dogmini}"></div>
         <div class="field"><label>Extra for posting (€)</label><input id="s_postExtra" type="number" min="0" step="0.5" inputmode="decimal" value="${st.postExtra}"></div>
         <div class="field"><label>Post within (days)</label><input id="s_postDays" type="number" min="1" inputmode="numeric" value="${st.postDays}"></div>
         <div class="field"><label>Back to customer screen after (min idle, 0 = off)</label><input id="s_idleMins" type="number" min="0" inputmode="numeric" value="${st.idleMins}"></div>
@@ -618,7 +669,7 @@
         postExtra: Math.max(0, n("#s_postExtra")),
         postDays: Math.max(1, Math.round(n("#s_postDays"))),
         idleMins: Math.max(0, n("#s_idleMins")),
-        prices: { single: Math.max(0, n("#p_single")), couple: Math.max(0, n("#p_couple")), coupledog: Math.max(0, n("#p_coupledog")) },
+        prices: { single: Math.max(0, n("#p_single")), couple: Math.max(0, n("#p_couple")), coupledog: Math.max(0, n("#p_coupledog")), dogmini: Math.max(0, n("#p_dogmini")) },
       });
       if (save()) { toast("Settings saved."); renderSettings(); $("#setPanel").open = true; renderArtist(); bumpIdle(); }
     };
@@ -651,9 +702,9 @@
   }
   function exportCSV() {
     const rows = [["order_number", "type", "delivery", "price_eur", "collection_time_or_post_by", "status", "confirmed_at", "handed_over_at", "ok_to_share", "name", "email", "address"]];
-    [...orders()].sort((a, b) => a.no - b.no).forEach((o) => rows.push([
-      o.no, TYPES[o.type].label, o.kind === "post" ? "post" : "on the spot", o.price,
-      o.kind === "spot" ? new Date(o.time).toLocaleString("nl-NL") : fmtDate(o.postBy),
+    [...orders()].sort((a, b) => a.confirmedAt - b.confirmedAt).forEach((o) => rows.push([
+      o.no ?? "", TYPES[o.type].label, o.kind === "post" ? "post" : o.kind === "sale" ? "take away" : o.kind === "voucher" ? `voucher ${o.voucherNo}` : "on the spot", o.price,
+      o.kind === "spot" ? new Date(o.time).toLocaleString("nl-NL") : o.kind === "post" ? fmtDate(o.postBy) : o.kind === "voucher" ? "valid until " + new Date(o.validUntil).toLocaleDateString("nl-NL") : "",
       STATUS_LABEL[o.status], new Date(o.confirmedAt).toLocaleString("nl-NL"),
       o.collectedAt ? new Date(o.collectedAt).toLocaleString("nl-NL") : "",
       o.share == null ? "" : o.share ? "yes" : "no", o.name || "", o.email || "", (o.address || "").replace(/\n/g, ", "),
@@ -691,9 +742,9 @@
 
   /* ---------------- Safeguards ---------------- */
   window.addEventListener("beforeunload", (e) => {
-    if (["pick", "pay", "details"].includes(S.flow.step)) { e.preventDefault(); e.returnValue = ""; }
+    if (["pay", "details"].includes(S.flow.step)) { e.preventDefault(); e.returnValue = ""; }
   });
-  setInterval(() => { if (mode === "customer" && S.flow.step === "sign") renderCustomer(); }, 30000);
+  setInterval(() => { if (mode === "customer" && S.flow.step === "sign") renderCustomer(); }, 20000);
   setInterval(() => { if (mode === "artist" && !document.querySelector(".modal-bg")) { renderStats(); if (S.flow.step === "pay" && !$("#verified")?.checked) renderPending(); } }, 30000);
 
   if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW failed", e));

@@ -5,6 +5,7 @@
   "use strict";
 
   const KEY = "pbj-live-portraits-v1";
+  const APP_VERSION = "41";
   const MIN = 60000;
 
   const TYPES = {
@@ -26,7 +27,7 @@
   const DEFAULTS = {
     settings: {
       eventName: "Portraits by Jun-Yi — Live Watercolour Portraits",
-      prices: { single: 20, couple: 40, coupledog: 50, dogmini: 15 },
+      prices: { single: 20, couple: 40, coupledog: 50, dogmini: 20 },
       postExtra: 4.95,
       postDays: 7,
       capacity: 16,
@@ -65,7 +66,7 @@
       if (!st.payLinks["20"] || st.payLinks["20"] === RABO_OLD) st.payLinks["20"] = RABO;
       if (!st.payLinks["40"]) st.payLinks["40"] = RABO_COUPLE;
       if (!st.payLinks["15"]) st.payLinks["15"] = RABO_MINI;
-      if (st.prices.dogmini == null) st.prices = Object.assign({}, st.prices, { dogmini: 15 });
+      if (st.prices.dogmini == null || Number(st.prices.dogmini) === 15) st.prices = Object.assign({}, st.prices, { dogmini: 20 });
       if (!st.payLinks["50"]) st.payLinks["50"] = RABO_DOG;
       if (Number(st.postExtra) === 5) st.postExtra = 4.95;
       if (st.prices.couple === 35 && st.prices.coupledog === 45) st.prices = Object.assign({}, st.prices, { couple: 40, coupledog: 50 });
@@ -163,7 +164,7 @@
       const bg = document.createElement("div");
       bg.className = "modal-bg";
       bg.innerHTML = `<div class="modal" role="dialog"><h3>${esc(title)}</h3>${body ? `<p>${body}</p>` : ""}
-        ${input ? `<input id="mInput" type="${input.type || "text"}" value="${esc(input.value || "")}">` : ""}
+        ${input ? `<input id="mInput" type="${input.type || "text"}" ${input.inputmode ? `inputmode="${input.inputmode}"` : ""} value="${esc(input.value || "")}">` : ""}
         <div class="btn-row">${cancel ? `<button class="btn" data-a="0">${esc(cancel)}</button>` : ""}
         <button class="btn primary" data-a="1" style="${danger ? "background:#B3260A;border-color:#B3260A;color:#fff" : ""}">${esc(ok)}</button></div></div>`;
       document.body.appendChild(bg);
@@ -224,7 +225,8 @@
           <label>Country<input name="country" autocomplete="country-name" value="Netherlands" required></label>
           <button class="btn primary big" type="submit">Done</button>
         </form>
-        <p class="wait-note">Only used to post your portrait.</p></section>`;
+        <p class="wait-note">Only used to post your portrait.</p>
+        <button class="btn ghost" data-go="sign" style="position:absolute;top:16px;left:16px">← Back (add address later)</button></section>`;
     } else if (f.step === "booked") {
       const o = orders().find((x) => x.id === f.bookedId);
       if (!o) return setStep("sign");
@@ -278,7 +280,7 @@
       <div class="picks">${live}</div>
       <div class="home-head"><h2>Ready-made</h2></div>
       <div class="picks one"><button class="pick" data-type="dogmini" ${S.event.paused ? "disabled" : ""}><span class="p-name">Dog mini</span><span class="p-price">${euro(priceOf("dogmini", "spot"))}</span><span class="p-sub">Take away now</span></button>
-        <button class="pick" data-voucher="1"><span class="p-name">Gift voucher</span><span class="p-price">from ${euro(priceOf("single", "post"))}</span><span class="p-sub">Postage included</span></button></div>
+        <button class="pick" data-voucher="1"><span class="p-name">Gift voucher</span><span class="p-price">€ …</span><span class="p-sub">Enter the value</span></button></div>
       <div class="home-foot"><button class="btn" id="openOrders">Orders &amp; settings</button></div>
     </section>`;
   }
@@ -367,21 +369,11 @@
   }
 
   async function pickVoucher() {
-    const vals = [["single", "1 person"], ["couple", "2 people"], ["coupledog", "2 people + dog"]].map(([t, l]) => [priceOf(t, "post"), l]);
-    const bg = document.createElement("div");
-    bg.className = "modal-bg";
-    bg.innerHTML = `<div class="modal"><h3>Gift voucher value</h3>
-      <div class="btn-row" style="justify-content:center">${vals.map(([v, l]) => `<button class="btn big vbtn" data-v="${v}"><span>${l}</span><strong>${euro(v)}</strong></button>`).join("")}</div>
-      <p class="hint" style="text-align:center">Includes postage</p>
-      <div class="btn-row"><button class="btn" data-v="0">Cancel</button></div></div>`;
-    document.body.appendChild(bg);
-    bg.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-v]");
-      if (!b) return;
-      bg.remove();
-      const v = Number(b.dataset.v);
-      if (v) setStep("pay", { draft: { kind: "voucher", type: "voucher", price: v }, token: String(Date.now()) + Math.random().toString(36).slice(2) });
-    });
+    const v = await modal({ title: "Gift voucher value (€)", body: "Type the amount, including postage if it will be posted.", ok: "Continue", input: { type: "text", inputmode: "decimal", value: "" } });
+    if (v == null) return;
+    const amount = Math.round(Number(String(v).replace("€", "").replace(",", ".").trim()) * 100) / 100;
+    if (!(amount > 0)) return toast("Enter an amount, e.g. 24,95");
+    setStep("pay", { draft: { kind: "voucher", type: "voucher", price: amount }, token: String(Date.now()) + Math.random().toString(36).slice(2) });
   }
 
   function confirmOrder() {
@@ -670,6 +662,10 @@
         <label class="btn" style="display:inline-flex;align-items:center">Restore backup<input id="restoreFile" type="file" accept=".json,application/json" hidden></label>
       </div>
       <div class="btn-row" style="margin-top:24px;border-top:1px solid var(--ink-5);padding-top:24px">
+        <button class="btn" id="updateBtn">Update app</button>
+        <span class="hint" style="font-size:15px;color:var(--ink-3)">Version ${APP_VERSION}. Your orders and payment links are kept.</span>
+      </div>
+      <div class="btn-row" style="margin-top:24px;border-top:1px solid var(--ink-5);padding-top:24px">
         <button class="btn danger" id="resetBtn">Start new event (reset orders)</button>
         <span class="hint" style="font-size:15px;color:var(--ink-3)">Clears orders and addresses. Keeps settings and payment links. Export posted orders first!</span>
       </div>
@@ -712,6 +708,7 @@
     $("#jsonBtn").onclick = () => download(`live-portraits-backup-${stamp()}.json`, JSON.stringify(S, null, 2), "application/json");
     $("#restoreFile").onchange = restore;
     $("#resetBtn").onclick = resetEvent;
+    $("#updateBtn").onclick = updateApp;
   }
 
   const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
@@ -772,7 +769,28 @@
   setInterval(() => { if (mode === "customer" && S.flow.step === "sign") renderCustomer(); }, 20000);
   setInterval(() => { if (mode === "artist" && !document.querySelector(".modal-bg")) { renderStats(); if (S.flow.step === "pay" && !$("#verified")?.checked) renderPending(); } }, 30000);
 
-  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW failed", e));
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
+      reg.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch((e) => console.warn("SW failed", e));
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (reloaded || ["pay", "details"].includes(S.flow.step)) return;
+      reloaded = true; location.reload();
+    });
+  }
+  async function updateApp() {
+    if (!navigator.onLine) return toast("You’re offline. Connect to Wi-Fi to update.");
+    toast("Checking for updates…");
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) await reg.update();
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch (e) { console.warn(e); }
+    setTimeout(() => location.reload(), 600);
+  }
 
   renderCustomer();
   window.__app = { get state() { return S; }, nextSlot, placesLeft, spotFits, save };
